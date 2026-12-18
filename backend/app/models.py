@@ -451,6 +451,10 @@ class PriceQuote(Base):
     ticker: Mapped[str] = mapped_column(String(20), index=True)
     date: Mapped[date] = mapped_column(Date)
     close: Mapped[Decimal] = mapped_column(Numeric(20, 6))
+    # The close this day's change is measured from, when it isn't the day before's close: on the day a
+    # dividend goes ex, the day before's close less the dividend (the price drops by it, but the holder gets
+    # it in cash). Null means the day before's close.
+    previous_close: Mapped[Decimal | None] = mapped_column(Numeric(20, 6))
 
 
 class PriceRefreshRun(Base):

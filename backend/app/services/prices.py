@@ -11,9 +11,11 @@ import re
 import warnings
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
+from typing import NamedTuple
+from zoneinfo import ZoneInfo
 
 import httpx
-from sqlalchemy import or_, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
@@ -27,11 +29,23 @@ TIINGO_URL = "https://api.tiingo.com"
 CRYPTO_RE = re.compile(r"^([A-Z0-9]+)-(USD|USDT|USDC|EUR|GBP|BTC|ETH)$")
 
 
+# A dividend-adjusted previous close more than this far below the day before's close is treated as bad data.
+MAX_DIVIDEND_SHARE = Decimal("0.2")
+
+
 class PriceFetchError(Exception):
     pass
 
 
-def fetch_history(ticker: str, period: str) -> list[tuple[date, Decimal]]:
+class Quote(NamedTuple):
+    date: date
+    close: Decimal
+    # The close this day's change is measured from, when it isn't the day before's close (a dividend went ex
+    # this day; see PriceQuote.previous_close). None means the day before's close.
+    previous_close: Decimal | None = None
+
+
+def fetch_history(ticker: str, period: str) -> list[Quote]:
     """Daily closes for a ticker, oldest first. period is like '7d' or '1y'."""
     if settings.price_provider == "tiingo":
         return _tiingo_history(ticker, period)
@@ -50,6 +64,17 @@ def _period_start(period: str, today: date | None = None) -> date:
 
 def _decimal(value) -> Decimal:
     return Decimal(str(round(float(value), 6)))
+
+
+def _less_dividend(close_before: Decimal, dividend) -> Decimal | None:
+    """The day before's close less a dividend going ex today, or None if there's no (believable) dividend."""
+    if not dividend or float(dividend) <= 0:
+        return None
+    dividend = _decimal(dividend)
+    # Under a tenth of a cent is rounding between the two sources, not a dividend.
+    if dividend < Decimal("0.001") or dividend > close_before * MAX_DIVIDEND_SHARE:
+        return None
+    return close_before - dividend
 
 
 def _tiingo_history(ticker: str, period: str) -> list[tuple[date, Decimal]]:
@@ -81,15 +106,20 @@ def _tiingo_history(ticker: str, period: str) -> list[tuple[date, Decimal]]:
         raise PriceFetchError(f"{ticker}: Tiingo answered {response.status_code}")
     data = response.json()
     rows = (data[0].get("priceData", []) if data else []) if crypto else data
-    closes = {}
+    days = {}
     for row in rows:
         if row.get("close") is not None:
             # Dates come as ISO timestamps (UTC midnight for crypto days, like Yahoo's).
-            closes[date.fromisoformat(row["date"][:10])] = _decimal(row["close"])
-    return sorted(closes.items())
+            days[date.fromisoformat(row["date"][:10])] = (_decimal(row["close"]), row.get("divCash"))
+    quotes: list[Quote] = []
+    for d, (close, dividend) in sorted(days.items()):
+        # divCash is the dividend going ex that day; the change is measured from yesterday's close less it.
+        reference = _less_dividend(quotes[-1].close, dividend) if quotes else None
+        quotes.append(Quote(d, close, reference))
+    return quotes
 
 
-def _yahoo_history(ticker: str, period: str) -> list[tuple[date, Decimal]]:
+def _yahoo_history(ticker: str, period: str) -> list[Quote]:
     # Imported here so installs on another provider don't load pandas and yfinance (memory on small servers).
     import pandas as pd
     import yfinance as yf
@@ -108,17 +138,57 @@ def _yahoo_history(ticker: str, period: str) -> list[tuple[date, Decimal]]:
             last_price = t.fast_info["last_price"]
             if last_price:
                 closes.iloc[-1] = last_price
+        dividends = df["Dividends"] if "Dividends" in df else None
     except Exception as exc:  # yfinance raises a variety of exception types
         raise PriceFetchError(f"{ticker}: {exc}") from exc
-    return [(ts.date(), _decimal(val)) for ts, val in closes.dropna().items()]
+
+    # These are actual closes (auto_adjust=False), so on the day a dividend goes ex the price drops by it.
+    # Measure that day's change from yesterday's close less the dividend, as brokers do.
+    quotes: list[Quote] = []
+    for ts, val in closes.dropna().items():
+        dividend = dividends.get(ts) if dividends is not None else None
+        reference = _less_dividend(quotes[-1].close, dividend) if quotes else None
+        quotes.append(Quote(ts.date(), _decimal(val), reference))
+    if len(quotes) >= 2 and quotes[-1].previous_close is None and not CRYPTO_RE.match(ticker):
+        # The daily bars usually only show a dividend from the next day on, but the quote's previous close
+        # is adjusted on the ex-date itself.
+        reference = _yahoo_reference_close(t, quotes[-1].date, quotes[-2].close)
+        if reference is not None:
+            quotes[-1] = quotes[-1]._replace(previous_close=reference)
+    return quotes
 
 
-def store_quotes(db: Session, ticker: str, quotes: list[tuple[date, Decimal]]) -> None:
+def _yahoo_reference_close(t, day: date, close_before: Decimal) -> Decimal | None:
+    """Yahoo's previous close for the trading day `day`, if it's below the day before's close (a dividend),
+    or None. Best effort: the price is still stored without it."""
+    try:
+        info = t.info
+        reference, market_time = info.get("regularMarketPreviousClose"), info.get("regularMarketTime")
+        if not reference or not market_time:
+            return None
+        zone = ZoneInfo(info.get("exchangeTimezoneName") or "America/New_York")
+        if datetime.fromtimestamp(market_time, zone).date() != day:
+            return None  # the quote is for another session than the latest bar
+        return _less_dividend(close_before, close_before - _decimal(reference))
+    except Exception as exc:  # yfinance raises a variety of exception types
+        log.info("No previous close from Yahoo's quote: %s", exc)
+        return None
+
+
+def store_quotes(db: Session, ticker: str, quotes: list[Quote]) -> None:
     if not quotes:
         return
-    stmt = insert(PriceQuote).values([{"ticker": ticker, "date": d, "close": c} for d, c in quotes])
+    rows = [Quote(*q) for q in quotes]
+    stmt = insert(PriceQuote).values(
+        [{"ticker": ticker, "date": q.date, "close": q.close, "previous_close": q.previous_close} for q in rows]
+    )
     stmt = stmt.on_conflict_do_update(
-        index_elements=["ticker", "date"], set_={"close": stmt.excluded.close}
+        index_elements=["ticker", "date"],
+        set_={
+            "close": stmt.excluded.close,
+            # A later fetch may not know about the dividend (Yahoo's quote has moved on); keep what was found.
+            "previous_close": func.coalesce(stmt.excluded.previous_close, PriceQuote.previous_close),
+        },
     )
     db.execute(stmt)
 

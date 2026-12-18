@@ -1,11 +1,13 @@
 from datetime import date, timedelta
+from decimal import Decimal
 
 from sqlalchemy import delete
 
 from app.database import system_session
 from app.models import PriceQuote
 from app.months import current_month, format_month
-from app.services.prices import refresh_all
+from app.services import prices
+from app.services.prices import Quote, refresh_all
 
 
 def test_holding_valuation(client, fake_prices):
@@ -75,6 +77,34 @@ def test_history_opens_on_range_start(client, fake_prices):
 
     # Short ranges (early January year to date) are allowed.
     assert client.get("/api/portfolio/history", params={"days": 1}).status_code == 200
+
+def test_day_change_on_an_ex_dividend_day(client, fake_prices, monkeypatch):
+    # VXUS on 2026-12-18: closed at 78.53, went ex a $1.5292 dividend, and traded at 77.015. The price fell
+    # $1.515 but the holder got $1.5292 in cash, so the day is up $0.0142 a share, not down.
+    today = date.today()
+    fake_prices["VXUS"] = [78.53]
+    client.post("/api/holdings", json={"ticker": "VXUS", "asset_type": "etf", "quantity": 200})
+
+    def ex_dividend(ticker, period):
+        return [Quote(today - timedelta(days=1), Decimal("78.53")),
+                Quote(today, Decimal("77.015"), Decimal("77.0008"))]
+
+    monkeypatch.setattr(prices, "fetch_history", ex_dividend)
+    with system_session() as db:
+        refresh_all(db)
+    holding = client.get("/api/holdings").json()[0]
+    assert holding["previous_close"] == 77.0008
+    assert holding["day_change"] == 2.84  # 200 x 0.0142
+    assert client.get("/api/portfolio/summary").json()["day_change"] == 2.84
+
+    # A later refresh that no longer knows about the dividend keeps what was found.
+    monkeypatch.setattr(prices, "fetch_history", lambda ticker, period: [
+        Quote(today - timedelta(days=1), Decimal("78.53")), Quote(today, Decimal("77.10"))])
+    with system_session() as db:
+        refresh_all(db)
+    holding = client.get("/api/holdings").json()[0]
+    assert holding["price"] == 77.10 and holding["day_change"] == 19.84
+
 
 def test_refresh_records_failures(client, fake_prices):
     fake_prices["AAPL"] = [100.0]
