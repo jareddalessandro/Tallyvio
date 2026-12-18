@@ -23,7 +23,8 @@ class LatestPrice:
 def latest_prices(
     db: Session, tickers: set[str], on_or_before: date | None = None
 ) -> dict[str, LatestPrice]:
-    """Each ticker's latest close (and the one before it), optionally as of a past day."""
+    """Each ticker's latest close and the close its change is measured from (the one before it, less any
+    dividend that went ex on the latest day), optionally as of a past day."""
     if not tickers:
         return {}
     quotes = select(PriceQuote).where(PriceQuote.ticker.in_(tickers))
@@ -35,6 +36,7 @@ def latest_prices(
             quotes.c.ticker,
             quotes.c.date,
             quotes.c.close,
+            quotes.c.previous_close,
             func.row_number()
             .over(partition_by=quotes.c.ticker, order_by=quotes.c.date.desc())
             .label("rn"),
@@ -42,15 +44,15 @@ def latest_prices(
         .subquery()
     )
     rows = db.execute(
-        select(ranked.c.ticker, ranked.c.date, ranked.c.close, ranked.c.rn)
+        select(ranked.c.ticker, ranked.c.date, ranked.c.close, ranked.c.previous_close, ranked.c.rn)
         .where(ranked.c.rn <= 2)
         .order_by(ranked.c.ticker, ranked.c.rn)
     ).all()
     result: dict[str, LatestPrice] = {}
-    for ticker, d, close, rn in rows:
+    for ticker, d, close, previous_close, rn in rows:
         if rn == 1:
-            result[ticker] = LatestPrice(d, close, None)
-        else:
+            result[ticker] = LatestPrice(d, close, previous_close)
+        elif result[ticker].previous_close is None:
             result[ticker].previous_close = close
     return result
 
