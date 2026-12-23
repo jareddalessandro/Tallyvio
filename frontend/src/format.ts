@@ -69,3 +69,7 @@ export const subtypeLabel = (s: string) => ASSET_SUBTYPES[s] ?? LIABILITY_SUBTYP
 /** Keep legend entries in series order (Recharts 3 sorts them alphabetically by default). */
 const SERIES_RANK: Record<string, number> = { Income: 0, Expenses: 1, Net: 2 };
 export const SERIES_ORDER = (item: { value?: unknown }) => SERIES_RANK[String(item.value)] ?? 3;
+
+/** Dividends per share run to fractions of a cent, e.g. $2.044. */
+export const perShare = (value: number) =>
+  value.toLocaleString('en-US', { style: 'currency', currency: 'USD', minimumFractionDigits: 2, maximumFractionDigits: 6 });

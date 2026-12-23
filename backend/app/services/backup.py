@@ -38,6 +38,8 @@ from app.models import (
     CompanyProduct,
     CreditCard,
     DeductionType,
+    DividendPayment,
+    DividendStatus,
     Holding,
     Household,
     ImportRule,
@@ -144,6 +146,27 @@ class XInvestmentTransaction(BaseModel):
     cash_change: Decimal | None = Money
 
 
+class XHolding(HoldingIn):
+    # Decides which dividends it earned. Files from before dividends don't have it.
+    created_at: datetime | None = None
+
+
+class XDividendPayment(BaseModel):
+    ticker: str = Field(min_length=1, max_length=20)
+    asset_type: AssetType
+    account_id: int | None = None
+    ex_date: date
+    pay_date: date
+    pay_date_estimated: bool = False
+    shares: Decimal = Field(gt=0, max_digits=24, decimal_places=8)
+    per_share: Decimal = Field(gt=0, max_digits=20, decimal_places=6)
+    amount: Decimal = Field(gt=0, max_digits=14, decimal_places=2)
+    status: DividendStatus
+    is_edited: bool = False
+    reinvested_shares: Decimal | None = Field(default=None, gt=0, max_digits=24, decimal_places=8)
+    reinvest_price: Decimal | None = Field(default=None, gt=0, max_digits=20, decimal_places=6)
+
+
 class XHousehold(BaseModel):
     name: str = Field(min_length=1, max_length=100)
     timezone: str = Field(max_length=64)
@@ -154,8 +177,11 @@ class XHousehold(BaseModel):
     transactions: list[XTransaction] = []
     import_rules: list[XImportRule] = []
     month_settings: list[XMonthSetting] = []
-    holdings: list[HoldingIn] = []
+    holdings: list[XHolding] = []
     investment_transactions: list[XInvestmentTransaction] = []
+    # Without it (older files), dividends count from the day of the import.
+    dividends_since: date | None = None
+    dividend_payments: list[XDividendPayment] = []
     credit_cards: list[CreditCardIn] = []
 
     @field_validator("timezone")
@@ -263,10 +289,15 @@ def export_household(db: Session, household: Household) -> XHousehold:
             XMonthSetting.model_validate(m, from_attributes=True)
             for m in db.scalars(select(MonthSetting).where(MonthSetting.household_id == hid).order_by(MonthSetting.month))
         ],
-        holdings=[HoldingIn.model_validate(h, from_attributes=True) for h in rows(Holding)],
+        holdings=[XHolding.model_validate(h, from_attributes=True) for h in rows(Holding)],
         investment_transactions=[
             XInvestmentTransaction.model_validate(t, from_attributes=True)
             for t in rows(InvestmentTransaction, InvestmentTransaction.date)
+        ],
+        dividends_since=household.dividends_since,
+        dividend_payments=[
+            XDividendPayment.model_validate(p, from_attributes=True)
+            for p in rows(DividendPayment, DividendPayment.pay_date)
         ],
         credit_cards=[CreditCardIn.model_validate(c, from_attributes=True) for c in rows(CreditCard)],
     )
@@ -318,7 +349,7 @@ def _ref(mapping: dict[int, int], old: int | None, what: str) -> int | None:
 def household_is_empty(db: Session, household_id: int) -> bool:
     scoped = [
         Account, BudgetItem, Transaction, StatementImport, ImportRule, MonthSetting, Holding, InvestmentTransaction,
-        CreditCard,
+        DividendPayment, CreditCard,
     ]
     return not any(
         db.scalar(select(exists().where(model.household_id == household_id))) for model in scoped
@@ -337,6 +368,7 @@ def import_household(db: Session, household: Household, data: XHousehold) -> Non
     db.flush()
     household.name = data.name
     household.timezone = data.timezone
+    household.dividends_since = data.dividends_since or datetime.now(ZoneInfo(data.timezone)).date()
 
     categories: dict[int, int] = {}
     for c in data.categories:
@@ -411,8 +443,10 @@ def import_household(db: Session, household: Household, data: XHousehold) -> Non
         db.add(MonthSetting(household_id=hid, month=m.month.replace(day=1), totals_from=m.totals_from, notes=m.notes))
     for h in data.holdings:
         holding = Holding(
-            household_id=hid, account_id=_ref(accounts, h.account_id, "account"), **h.model_dump(exclude={"account_id"})
+            household_id=hid, account_id=_ref(accounts, h.account_id, "account"), **h.model_dump(exclude={"account_id", "created_at"})
         )
+        if h.created_at is not None:
+            holding.created_at = h.created_at
         if holding.asset_type == AssetType.cash:
             holding.ticker, holding.cost_per_unit = CASH_TICKER, None
         else:
@@ -423,6 +457,13 @@ def import_household(db: Session, household: Household, data: XHousehold) -> Non
             InvestmentTransaction(
                 household_id=hid, account_id=_ref(accounts, t.account_id, "account"),
                 **t.model_dump(exclude={"account_id"}),
+            )
+        )
+    for p in data.dividend_payments:
+        db.add(
+            DividendPayment(
+                household_id=hid, account_id=_ref(accounts, p.account_id, "account"),
+                **p.model_dump(exclude={"account_id"}),
             )
         )
     for c in data.credit_cards:

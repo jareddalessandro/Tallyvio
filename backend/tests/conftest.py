@@ -9,10 +9,13 @@ import pytest
 # restricted role, as in production, so row-level security is exercised by every test. TEST_WITHOUT_RLS=1
 # connects as the owner instead, which checks that the app's own household and company filters hold up alone.
 MAIN_URL = os.environ.get("DATABASE_URL", "postgresql+psycopg://tallyvio:tallyvio@db:5432/tallyvio")
-TEST_URL = MAIN_URL.rsplit("/", 1)[0] + "/tallyvio_test"
+# TEST_DB_SUFFIX gives a run its own database and role, so parts of the suite can run at the same time.
+SUFFIX = os.environ.get("TEST_DB_SUFFIX", "")
+TEST_DB = "tallyvio_test" + SUFFIX
+TEST_URL = MAIN_URL.rsplit("/", 1)[0] + "/" + TEST_DB
 RLS = os.environ.get("TEST_WITHOUT_RLS") != "1"
 os.environ["DATABASE_URL"] = TEST_URL
-os.environ["APP_DB_USER"] = "tallyvio_test_app"
+os.environ["APP_DB_USER"] = "tallyvio_test_app" + SUFFIX
 os.environ["APP_DB_PASSWORD"] = "tallyvio-test-app" if RLS else ""
 os.environ["AUTH_MODE"] = "none"
 os.environ["ENABLE_SCHEDULER"] = "false"
@@ -22,8 +25,8 @@ os.environ["RATE_LIMIT_ENABLED"] = "false"
 def _ensure_test_database() -> None:
     admin = MAIN_URL.replace("postgresql+psycopg://", "postgresql://")
     with psycopg.connect(admin, autocommit=True) as conn:
-        if not conn.execute("SELECT 1 FROM pg_database WHERE datname = 'tallyvio_test'").fetchone():
-            conn.execute("CREATE DATABASE tallyvio_test")
+        if not conn.execute("SELECT 1 FROM pg_database WHERE datname = %s", (TEST_DB,)).fetchone():
+            conn.execute(f'CREATE DATABASE "{TEST_DB}"')
 
 
 _ensure_test_database()

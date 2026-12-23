@@ -23,6 +23,8 @@ import type {
   CompanySummary,
   CreditCard,
   CreditCardInput,
+  Dividend,
+  DividendInput,
   Holding,
   ImportResult,
   HoldingInput,
@@ -209,6 +211,9 @@ export const api = {
   /** Returns the updated holding, or null when a sale removed all of it. */
   tradeHolding: (id: number, body: TradeInput) => request<Holding | null>('POST', `/holdings/${id}/trade`, body),
   investmentTransactions: () => get<InvestmentTransaction[]>('/investment-transactions'),
+  dividends: () => get<Dividend[]>('/dividends'),
+  updateDividend: (id: number, body: DividendInput) => request<Dividend>('PUT', `/dividends/${id}`, body),
+  deleteDividend: (id: number) => request<void>('DELETE', `/dividends/${id}`),
   deleteInvestmentTransaction: (id: number) => request<void>('DELETE', `/investment-transactions/${id}`),
   portfolioSummary: () => get<PortfolioSummary>('/portfolio/summary'),
   portfolioHistory: (days: number) => get<PortfolioPoint[]>(`/portfolio/history${qs({ days })}`),

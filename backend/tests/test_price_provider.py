@@ -70,7 +70,7 @@ def test_tiingo_dividend_moves_the_previous_close(tiingo):
     ])
     assert prices.fetch_history("VXUS", "7d") == [
         Quote(date(2026, 12, 17), Decimal("78.53")),
-        Quote(date(2026, 12, 18), Decimal("77.015"), Decimal("77.0008")),
+        Quote(date(2026, 12, 18), Decimal("77.015"), Decimal("77.0008"), Decimal("1.5292")),
     ]
 
 
@@ -179,3 +179,18 @@ def test_yahoo_crypto_skips_the_quote(yahoo):
     yahoo["bars"] = [(date(2026, 12, 17), 44772.5, 0.0), (date(2026, 12, 18), 45637.1, 0.0)]
     yahoo["info"] = _quote_info(44000.0, date(2026, 12, 18))
     assert [q.previous_close for q in prices.fetch_history("BTC-USD", "7d")] == [None, None]
+
+
+@pytest.mark.parametrize("ex,expected", [
+    (date(2026, 12, 18), date(2027, 1, 4)),
+    (date(2027, 3, 18), None),  # Yahoo has moved on to the next dividend
+])
+def test_yahoo_dividend_amount_and_pay_date(yahoo, ex, expected):
+    yahoo["bars"] = [(date(2026, 12, 17), 78.53, 0.0), (date(2026, 12, 18), 77.015, 1.5292)]
+    utc = ZoneInfo("UTC")
+    yahoo["info"] = {
+        "exDividendDate": int(datetime(ex.year, ex.month, ex.day, tzinfo=utc).timestamp()),
+        "dividendDate": int(datetime(2027, 1, 4, tzinfo=utc).timestamp()),
+    }
+    quote = prices.fetch_history("VXUS", "7d")[-1]
+    assert quote.dividend == Decimal("1.5292") and quote.pay_date == expected

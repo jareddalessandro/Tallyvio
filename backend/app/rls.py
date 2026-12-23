@@ -23,7 +23,7 @@ HOUSEHOLD_TABLES = [
 ]
 # Household tables added after the households migration. Each gets its policies from its own migration
 # (household_policies), since that migration only knew the list above.
-LATER_HOUSEHOLD_TABLES = ["investment_transactions"]
+LATER_HOUSEHOLD_TABLES = ["investment_transactions", "dividend_payments"]
 # Tables with a company_id column.
 COMPANY_TABLES = ["company_members", "company_products", "revenue_shares", "company_entries"]
 # Tables scoped through their parent row: table -> (parent table, foreign key column).

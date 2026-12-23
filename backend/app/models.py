@@ -96,6 +96,8 @@ class Household(Base):
     name: Mapped[str] = mapped_column(String(100))
     # IANA zone (e.g. America/Phoenix). Decides which month "today" falls in for this household.
     timezone: Mapped[str] = mapped_column(String(64))
+    # Dividends paid before this day are never added: the cash typed in by then already includes them.
+    dividends_since: Mapped[date] = mapped_column(Date, server_default=func.current_date())
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
@@ -209,6 +211,14 @@ class InvestmentTxnKind(str, enum.Enum):
     # A holding typed in with the Add holding form without paying from the account's cash: usually
     # something already owned, so it isn't called a buy.
     add = "add"
+    # A dividend paid out (see DividendPayment). A reinvested one is followed by a buy of its shares.
+    dividend = "dividend"
+
+
+class DividendStatus(str, enum.Enum):
+    pending = "pending"  # went ex, not paid yet
+    paid = "paid"  # added to cash (or reinvested)
+    removed = "removed"  # taken out by the user; kept so it isn't added again
 
 
 class CompanyEntryKind(str, enum.Enum):
@@ -406,6 +416,8 @@ class Holding(Base):
     cost_per_unit: Mapped[Decimal | None] = mapped_column(Numeric(20, 6))
     account_id: Mapped[int | None] = mapped_column(ForeignKey("accounts.id", ondelete="SET NULL"))
     notes: Mapped[str | None] = mapped_column(Text)
+    # Dividends buy more shares (DRIP) instead of going to the account's cash. Stocks and ETFs only.
+    reinvest_dividends: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
     @property
@@ -455,6 +467,44 @@ class PriceQuote(Base):
     # dividend goes ex, the day before's close less the dividend (the price drops by it, but the holder gets
     # it in cash). Null means the day before's close.
     previous_close: Mapped[Decimal | None] = mapped_column(Numeric(20, 6))
+
+
+class Dividend(Base):
+    """A ticker's dividend, from the price provider. Market data like PriceQuote, not anyone's holding."""
+
+    __tablename__ = "dividends"
+    __table_args__ = (UniqueConstraint("ticker", "ex_date"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    ticker: Mapped[str] = mapped_column(String(20), index=True)
+    ex_date: Mapped[date] = mapped_column(Date)
+    amount: Mapped[Decimal] = mapped_column(Numeric(20, 6))  # per share
+    # Null when the provider doesn't say (funds on Yahoo, everything on Tiingo); then it's estimated.
+    pay_date: Mapped[date | None] = mapped_column(Date)
+
+
+class DividendPayment(Base):
+    """A dividend one of the household's positions earned: pending from its ex-date, paid on its pay date."""
+
+    __tablename__ = "dividend_payments"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    household_id: Mapped[int] = _household_id()
+    ticker: Mapped[str] = mapped_column(String(20))
+    asset_type: Mapped[AssetType] = mapped_column(_enum(AssetType))
+    account_id: Mapped[int | None] = mapped_column(ForeignKey("accounts.id", ondelete="SET NULL"))
+    ex_date: Mapped[date] = mapped_column(Date)
+    pay_date: Mapped[date] = mapped_column(Date)
+    pay_date_estimated: Mapped[bool] = mapped_column(Boolean, default=False)
+    shares: Mapped[Decimal] = mapped_column(Numeric(24, 8))  # held when it went ex
+    per_share: Mapped[Decimal] = mapped_column(Numeric(20, 6))
+    amount: Mapped[Decimal] = mapped_column(MONEY)
+    status: Mapped[DividendStatus] = mapped_column(_enum(DividendStatus))
+    # The user corrected it while pending, so refreshes leave it alone.
+    is_edited: Mapped[bool] = mapped_column(Boolean, default=False)
+    # Shares bought when it was reinvested; null when it went to cash.
+    reinvested_shares: Mapped[Decimal | None] = mapped_column(Numeric(24, 8))
+    reinvest_price: Mapped[Decimal | None] = mapped_column(Numeric(20, 6))
 
 
 class PriceRefreshRun(Base):

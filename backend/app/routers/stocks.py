@@ -1,9 +1,8 @@
 from datetime import date
-from decimal import ROUND_HALF_UP, Decimal
+from decimal import Decimal
 
 from fastapi import APIRouter, HTTPException, Query
 from sqlalchemy import select
-from sqlalchemy.orm import Session
 
 from app.config import settings
 from app.models import (
@@ -32,6 +31,7 @@ from app.services.portfolio import (
     sync_account_snapshots,
     value_holding,
 )
+from app.services.positions import buy_more, cents, find_position, lock_positions
 from app.services.prices import PriceFetchError, last_successful_run, load_ticker, refresh_all, runs_for
 from app.tenancy import HouseholdCtx, HouseholdDep
 
@@ -53,50 +53,11 @@ def get_holding(ctx: HouseholdCtx, holding_id: int) -> Holding:
     return holding
 
 
-def find_position(
-    db: Session,
-    household_id: int,
-    asset_type: AssetType,
-    ticker: str,
-    account_id: int | None,
-    exclude_id: int | None = None,
-) -> Holding | None:
-    """The holding of this ticker in this account, if there is one (there's at most one per account)."""
-    query = select(Holding).where(
-        Holding.household_id == household_id,
-        Holding.asset_type == asset_type,
-        Holding.ticker == ticker,
-        Holding.account_id.is_(None) if account_id is None else Holding.account_id == account_id,
-    )
-    if exclude_id is not None:
-        query = query.where(Holding.id != exclude_id)
-    return db.scalars(query).first()
-
-
 def _quantity(value: Decimal) -> str:
     return f"{value.normalize():,f}"
 
 
-def buy_more(holding: Holding, quantity: Decimal, price: Decimal | None) -> None:
-    """Add shares to a holding. Its cost per share becomes the share-weighted average of old and new.
-
-    Cash just adds the dollars. If the existing shares have no cost entered, the average stays unknown.
-    """
-    if holding.asset_type != AssetType.cash and holding.cost_per_unit is not None:
-        if price is None:
-            raise HTTPException(
-                400, f"Enter the price paid per share, so the average cost of your {holding.ticker} stays accurate"
-            )
-        total = holding.quantity * holding.cost_per_unit + quantity * price
-        holding.cost_per_unit = (total / (holding.quantity + quantity)).quantize(Decimal("0.000001"), ROUND_HALF_UP)
-    holding.quantity += quantity
-
-
-def _cents(value: Decimal) -> Decimal:
-    return value.quantize(Decimal("0.01"), ROUND_HALF_UP)
-
-
-def move_cash(ctx: HouseholdCtx, account_id: int | None, change: Decimal, switch: str) -> None:
+def move_cash(ctx: HouseholdCtx, account_id: int | None, change: Decimal, switch: str | None = None) -> None:
     """Add to (or take from) the account's cash holding. Taking more than it holds is refused; cash that
     reaches $0 is removed, like a holding sold in full. `switch` names the form's switch for the error."""
     if account_id is None:
@@ -105,9 +66,8 @@ def move_cash(ctx: HouseholdCtx, account_id: int | None, change: Decimal, switch
     have = cash.quantity if cash else Decimal(0)
     if have + change < 0:
         name = get_account(ctx, account_id).name
-        raise HTTPException(
-            400, f'{name} has only ${have:,.2f} in cash. Deposit cash there first, or turn off "{switch}".'
-        )
+        hint = f', or turn off "{switch}"' if switch else ""
+        raise HTTPException(400, f"{name} has only ${have:,.2f} in cash. Deposit cash there first{hint}.")
     if cash is None:
         ctx.db.add(
             Holding(
@@ -133,9 +93,9 @@ def record(
 ) -> None:
     """Add a line to the investment ledger."""
     if holding.asset_type == AssetType.cash:
-        price, amount = None, _cents(quantity)
+        price, amount = None, cents(quantity)
     else:
-        amount = None if price is None else _cents(quantity * price)
+        amount = None if price is None else cents(quantity * price)
     ctx.db.add(
         InvestmentTransaction(
             household_id=ctx.household_id, date=day or ctx.today(), kind=kind, asset_type=holding.asset_type,
@@ -151,10 +111,12 @@ def _apply(ctx: HouseholdCtx, holding: Holding, body: HoldingIn) -> None:
     data = body.model_dump()
     if body.asset_type == AssetType.cash:
         # Quantity is the dollar amount; there's no ticker to look up and no gain to track.
-        data.update(ticker=CASH_TICKER, cost_per_unit=None)
+        data.update(ticker=CASH_TICKER, cost_per_unit=None, reinvest_dividends=False)
         for key, value in data.items():
             setattr(holding, key, value)
         return
+    if body.asset_type == AssetType.crypto:
+        data["reinvest_dividends"] = False
     data["ticker"] = normalize_ticker(body.ticker, body.asset_type)
     try:
         found = load_ticker(ctx.db, data["ticker"])
@@ -187,6 +149,7 @@ def _holdings_out(ctx: HouseholdCtx, holdings: list[Holding]) -> list[HoldingOut
                 account_id=h.account_id,
                 account_name=account_names.get(h.account_id),
                 notes=h.notes,
+                reinvest_dividends=h.reinvest_dividends,
                 price=v.price.close if v.price else None,
                 price_date=v.price.date if v.price else None,
                 previous_close=v.price.previous_close if v.price else None,
@@ -233,12 +196,13 @@ def create_holding(body: HoldingCreateIn, ctx: HouseholdDep):
     db = ctx.db
     holding = Holding(household_id=ctx.household_id)
     _apply(ctx, holding, HoldingIn.model_validate(body.model_dump(exclude={"pay_from_cash"})))
+    lock_positions(db, ctx.household_id)
     paid = body.pay_from_cash and holding.asset_type != AssetType.cash
     cash_change = None
     if paid:
         if holding.cost_per_unit is None:
             raise HTTPException(400, "Enter the price paid per share, so the cost can come out of the account's cash")
-        cash_change = -_cents(holding.quantity * holding.cost_per_unit)
+        cash_change = -cents(holding.quantity * holding.cost_per_unit)
         move_cash(ctx, holding.account_id, cash_change, "Paid from cash")
     record(
         ctx, holding, InvestmentTxnKind.buy if paid else InvestmentTxnKind.add, holding.quantity,
@@ -260,6 +224,7 @@ def create_holding(body: HoldingCreateIn, ctx: HouseholdDep):
 @router.put("/holdings/{holding_id}", response_model=HoldingOut)
 def update_holding(holding_id: int, body: HoldingIn, ctx: HouseholdDep):
     db = ctx.db
+    lock_positions(db, ctx.household_id)
     holding = get_holding(ctx, holding_id)
     _apply(ctx, holding, body)
     if find_position(
@@ -281,6 +246,7 @@ def trade(holding_id: int, body: TradeIn, ctx: HouseholdDep):
     everything removes the holding (and returns null). With use_cash, a buy is paid from the account's cash
     holding and a sale's proceeds go into it (ignored when trading the cash itself)."""
     db = ctx.db
+    lock_positions(db, ctx.household_id)
     holding = get_holding(ctx, holding_id)
     cash = holding.asset_type == AssetType.cash
     buying = body.side == "buy"
@@ -297,12 +263,12 @@ def trade(holding_id: int, body: TradeIn, ctx: HouseholdDep):
 
     cash_change = None
     if body.use_cash and not cash:
-        total = _cents(body.quantity * price)
+        total = cents(body.quantity * price)
         cash_change = -total if buying else total
         move_cash(ctx, holding.account_id, cash_change, "Pay from cash" if buying else "Add proceeds to cash")
     gain = None
     if not buying and not cash and holding.cost_per_unit is not None:
-        gain = _cents((price - holding.cost_per_unit) * body.quantity)
+        gain = cents((price - holding.cost_per_unit) * body.quantity)
     if cash:
         kind = InvestmentTxnKind.deposit if buying else InvestmentTxnKind.withdraw
     else:
@@ -326,6 +292,7 @@ def trade(holding_id: int, body: TradeIn, ctx: HouseholdDep):
 @router.delete("/holdings/{holding_id}", status_code=204)
 def delete_holding(holding_id: int, ctx: HouseholdDep):
     db = ctx.db
+    lock_positions(db, ctx.household_id)
     db.delete(get_holding(ctx, holding_id))
     db.flush()
     sync_account_snapshots(db, ctx.household_id)

@@ -4,6 +4,7 @@ import pytest
 from sqlalchemy import insert, select, text
 from sqlalchemy.exc import DBAPIError
 
+from app.config import settings
 from app.database import SessionLocal, set_session_user, system_session
 from app.models import Account, Category, Company, CompanyEntry
 from tests.conftest import RLS
@@ -225,7 +226,7 @@ def test_database_policies_hide_other_households(client, people):
     other = people.add("other@example.com")
 
     with SessionLocal() as db:
-        assert db.scalar(text("SELECT current_user")) == "tallyvio_test_app"
+        assert db.scalar(text("SELECT current_user")) == settings.app_db_user
         # No user set: nothing at all is visible.
         assert db.scalars(select(Category)).all() == []
 
