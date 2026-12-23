@@ -63,7 +63,8 @@ import {
   useAppMutation,
   type SortDir,
 } from '../components/common';
-import { dateLabel, money, moneyCompact, percent, quantity, signedMoney, signedPercent } from '../format';
+import { Dividends } from '../components/Dividends';
+import { dateLabel, money, moneyCompact, percent, perShare, quantity, signedMoney, signedPercent } from '../format';
 import type {
   AssetType,
   Holding,
@@ -102,6 +103,8 @@ function performance(history: PortfolioPoint[], range: Range) {
     label: first && dayjs(first.date).isAfter(rangeStart(range), 'day') ? `since ${dateLabel(first.date)}` : RANGE_LABELS[range],
   };
 }
+
+const paysDividends = (type: AssetType) => type === 'stock' || type === 'etf';
 
 type Editing = { holding: Holding | null } | null;
 
@@ -145,6 +148,7 @@ export default function StocksPage() {
   const { data: summary } = useQuery({ queryKey: ['portfolio-summary'], queryFn: api.portfolioSummary, refetchInterval: LIVE_MS });
   const { data: accounts = [] } = useQuery({ queryKey: ['accounts'], queryFn: () => api.accounts() });
   const { data: ledger = [] } = useQuery({ queryKey: ['investment-transactions'], queryFn: api.investmentTransactions });
+  const { data: dividends = [] } = useQuery({ queryKey: ['dividends'], queryFn: api.dividends, refetchInterval: LIVE_MS });
   // ?account=<id> (or 'unassigned') narrows the holdings table to one account. Set by the selector above
   // the table and by the "From Investments" link on the Balance Sheet. Without it, all accounts show combined.
   const [params, setParams] = useSearchParams();
@@ -158,6 +162,10 @@ export default function StocksPage() {
     accountFilter == null
       ? ledger
       : ledger.filter((t) => (accountFilter === UNASSIGNED ? t.account_id == null : t.account_id === accountFilter));
+  const dividendsShown =
+    accountFilter == null
+      ? dividends
+      : dividends.filter((d) => (accountFilter === UNASSIGNED ? d.account_id == null : d.account_id === accountFilter));
   const ledgerTickers = [...new Set(accountLedger.map(ledgerTicker))].sort((a, b) => a.localeCompare(b));
   const ledgerShown = filterLedger(accountLedger, ledgerSearch);
   const shown =
@@ -531,6 +539,10 @@ export default function StocksPage() {
           </Grid>
         )}
 
+        {(dividends.length > 0 || holdings.some((h) => paysDividends(h.asset_type))) && (
+          <Dividends key={accountParam ?? ''} dividends={dividendsShown} filtered={accountFilter != null} />
+        )}
+
         {(holdings.length > 0 || ledger.length > 0) && (
           <SectionCard
             title="Ledger"
@@ -805,9 +817,16 @@ function HoldingsBody({
       </Text>
     );
   const account = (h: Holding) => (
-    <Text size="sm" c={h.account_name ? undefined : 'dimmed'}>
-      {h.account_name ?? 'Unassigned'}
-    </Text>
+    <>
+      <Text size="sm" c={h.account_name ? undefined : 'dimmed'}>
+        {h.account_name ?? 'Unassigned'}
+      </Text>
+      {h.reinvest_dividends && (
+        <Text size="xs" c="dimmed">
+          Reinvests dividends
+        </Text>
+      )}
+    </>
   );
   // Phones hide the account and quantity columns; this line under the ticker stands in for them.
   const phoneLine = (text: string) => (
@@ -1023,6 +1042,11 @@ function HoldingsList({
                       </Text>
                       {single.account_name ?? 'Unassigned'}
                     </Text>
+                    {single.reinvest_dividends && (
+                      <Text size="xs" c="dimmed" mt={2}>
+                        Reinvests dividends
+                      </Text>
+                    )}
                     {single.notes && (
                       <Text size="xs" c="dimmed" mt={2}>
                         {single.notes}
@@ -1138,6 +1162,7 @@ const LEDGER_KINDS: Record<InvestmentTxnKind, { label: string; color: string }> 
   deposit: { label: 'Deposit', color: 'var(--cat-green)' },
   withdraw: { label: 'Withdraw', color: 'var(--cat-pink)' },
   add: { label: 'Added', color: 'var(--cat-gray)' },
+  dividend: { label: 'Dividend', color: 'var(--cat-teal)' },
 };
 const LEDGER_PAGE_SIZE = 15;
 
@@ -1157,6 +1182,8 @@ function LedgerKindBadge({ kind }: { kind: InvestmentTxnKind }) {
 /** "+$520.00 to cash" / "−$750.30 from cash" */
 const cashLabel = (change: number) => `${signedMoney(change)} ${change < 0 ? 'from' : 'to'} cash`;
 
+const ledgerPrice = (t: InvestmentTransaction) => (t.kind === 'dividend' ? perShare(t.price ?? 0) : money(t.price));
+
 /** How a ledger entry's holding reads in the search: its ticker, or "Cash". */
 const ledgerTicker = (t: InvestmentTransaction) => (t.asset_type === 'cash' ? 'Cash' : t.ticker);
 
@@ -1171,7 +1198,7 @@ function filterLedger(entries: InvestmentTransaction[], search: string) {
   return exact.length > 0 ? exact : entries.filter((t) => ledgerTicker(t).toLowerCase().includes(q));
 }
 
-/** Every recorded buy, sell, deposit and withdrawal, newest first. Deleting an entry only removes the record. */
+/** Every recorded buy, sell, deposit, withdrawal and dividend, newest first. Deleting an entry only removes the record. */
 function Ledger({ entries, filtered, search }: { entries: InvestmentTransaction[]; filtered: boolean; search: string }) {
   const [page, setPage] = useState(1);
   const remove = useAppMutation((id: number) => api.deleteInvestmentTransaction(id), 'Ledger entry deleted');
@@ -1191,7 +1218,13 @@ function Ledger({ entries, filtered, search }: { entries: InvestmentTransaction[
       return next;
     });
   const confirmRemove = (t: InvestmentTransaction) =>
-    confirmDelete('this ledger entry', () => remove.mutate(t.id), 'This removes the record only. Your holdings and cash stay as they are.');
+    confirmDelete(
+      'this ledger entry',
+      () => remove.mutate(t.id),
+      `This removes the record only. Your holdings and cash stay as they are.${
+        t.kind === 'dividend' ? ' To take the dividend back out, remove it in the Dividends card.' : ''
+      }`,
+    );
 
   if (entries.length === 0) {
     return (
@@ -1201,13 +1234,13 @@ function Ledger({ entries, filtered, search }: { entries: InvestmentTransaction[
             ? `No entries for a holding matching “${search}”${filtered ? ' in this account' : ''}.`
             : filtered
             ? 'Nothing recorded for this account yet.'
-            : 'Buys, sells, deposits and withdrawals show up here as you record them (use Buy or sell on a holding).'
+            : 'Buys, sells, deposits, withdrawals and dividends show up here as you record them (use Buy or sell on a holding).'
         }
       />
     );
   }
   const describe = (t: InvestmentTransaction) =>
-    t.asset_type === 'cash' ? null : `${quantity(t.quantity)}${t.price != null ? ` @ ${money(t.price)}` : ''}`;
+    t.asset_type === 'cash' ? null : `${quantity(t.quantity)}${t.price != null ? ` @ ${ledgerPrice(t)}` : ''}`;
 
   return (
     <>
@@ -1249,7 +1282,7 @@ function Ledger({ entries, filtered, search }: { entries: InvestmentTransaction[
                       {t.asset_type !== 'cash' && (
                         <>
                           <Figure label={t.asset_type === 'crypto' ? 'Quantity' : 'Shares'}>{quantity(t.quantity)}</Figure>
-                          <Figure label="Price">{t.price != null ? money(t.price) : '—'}</Figure>
+                          <Figure label="Price">{t.price != null ? ledgerPrice(t) : '—'}</Figure>
                         </>
                       )}
                       <Figure label="Cash">{t.cash_change != null ? cashLabel(t.cash_change) : '—'}</Figure>
@@ -1334,7 +1367,7 @@ function Ledger({ entries, filtered, search }: { entries: InvestmentTransaction[
                   {t.asset_type === 'cash' ? '—' : quantity(t.quantity)}
                 </Table.Td>
                 <Table.Td ta="right" className="num hide-xs">
-                  {t.price != null ? money(t.price) : '—'}
+                  {t.price != null ? ledgerPrice(t) : '—'}
                 </Table.Td>
                 <Table.Td ta="right" className="num" fw={500} style={{ whiteSpace: 'nowrap' }}>
                   {t.amount != null ? money(t.amount) : '—'}
@@ -1456,6 +1489,7 @@ function HoldingForm({ holding, onDone }: { holding: Holding | null; onDone: () 
       cost_per_unit: holding?.cost_per_unit ?? ('' as number | ''),
       account_id: holding?.account_id == null ? null : String(holding.account_id),
       notes: holding?.notes ?? '',
+      reinvest_dividends: holding?.reinvest_dividends ?? false,
       pay_from_cash: false,
     },
     validate: {
@@ -1513,6 +1547,7 @@ function HoldingForm({ holding, onDone }: { holding: Holding | null; onDone: () 
             cost_per_unit: isCash || v.cost_per_unit === '' ? null : v.cost_per_unit,
             account_id: v.account_id == null ? null : Number(v.account_id),
             notes: v.notes.trim() || null,
+            reinvest_dividends: paysDividends(v.asset_type) && v.reinvest_dividends,
             ...(holding ? {} : { pay_from_cash: payFromCash }),
           },
           { onSuccess: onDone },
@@ -1604,6 +1639,20 @@ function HoldingForm({ holding, onDone }: { holding: Holding | null; onDone: () 
             }
             error={shortOfCash ? `Only ${money(cashHeld)} in cash there` : undefined}
             {...form.getInputProps('pay_from_cash', { type: 'checkbox' })}
+          />
+        )}
+        {/* Buying more of a holding keeps its setting, so it isn't asked again. */}
+        {paysDividends(form.values.asset_type) && !existing && (
+          <Switch
+            label="Reinvest dividends (DRIP)"
+            description={
+              form.values.reinvest_dividends
+                ? 'Dividends buy more shares, at the closing price on the pay date'
+                : selected
+                  ? `Dividends are added to the cash in ${selected.name}`
+                  : 'Turn on if your broker uses this holding’s dividends to buy more shares'
+            }
+            {...form.getInputProps('reinvest_dividends', { type: 'checkbox' })}
           />
         )}
         <Textarea label="Notes" autosize minRows={1} {...form.getInputProps('notes')} />

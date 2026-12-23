@@ -249,6 +249,8 @@ export interface Holding {
   account_id: number | null;
   account_name: string | null;
   notes: string | null;
+  /** Dividends buy more shares instead of going to cash (stocks and ETFs). */
+  reinvest_dividends: boolean;
   price: number | null;
   price_date: string | null;
   previous_close: number | null;
@@ -264,6 +266,7 @@ export interface HoldingInput {
   cost_per_unit: number | null;
   account_id: number | null;
   notes: string | null;
+  reinvest_dividends: boolean;
   /** New holdings only: take the cost out of the account's cash holding (logged as a buy). */
   pay_from_cash?: boolean;
 }
@@ -279,7 +282,7 @@ export interface TradeInput {
   use_cash?: boolean;
 }
 
-export type InvestmentTxnKind = 'buy' | 'sell' | 'deposit' | 'withdraw' | 'add';
+export type InvestmentTxnKind = 'buy' | 'sell' | 'deposit' | 'withdraw' | 'add' | 'dividend';
 
 /** A line in the investment ledger. Deleting one doesn't change holdings. */
 export interface InvestmentTransaction {
@@ -298,6 +301,31 @@ export interface InvestmentTransaction {
   realized_gain: number | null;
   /** How the account's cash changed (negative when a buy was paid from it). */
   cash_change: number | null;
+}
+
+/** A dividend a holding earned: pending from its ex-date, added to cash (or reinvested) on its pay date. */
+export interface Dividend {
+  id: number;
+  ticker: string;
+  asset_type: AssetType;
+  account_id: number | null;
+  account_name: string | null;
+  ex_date: string;
+  pay_date: string;
+  /** The provider doesn't give pay dates for funds, so theirs are estimated from the ex-date. */
+  pay_date_estimated: boolean;
+  shares: number;
+  per_share: number;
+  amount: number;
+  status: 'pending' | 'paid';
+  /** Pending: will buy shares. Paid: bought shares. */
+  reinvested: boolean;
+  reinvested_shares: number | null;
+}
+
+export interface DividendInput {
+  amount: number;
+  pay_date: string;
 }
 
 export interface RefreshRun {

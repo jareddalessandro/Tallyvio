@@ -17,6 +17,7 @@ from app.routers import (
     categories,
     companies,
     credit_cards,
+    dividends,
     me,
     sharing,
     statements,
@@ -87,7 +88,7 @@ async def require_csrf_header(request: Request, call_next):
 app.middleware("http")(rate_limit)
 
 
-for module in (auth, me, admin, sharing, categories, budget, balance_sheet, transactions, statements, stocks, credit_cards, companies, backup):
+for module in (auth, me, admin, sharing, categories, budget, balance_sheet, transactions, statements, stocks, dividends, credit_cards, companies, backup):
     app.include_router(module.router)
 
 

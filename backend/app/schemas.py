@@ -16,6 +16,7 @@ from app.models import (
     CompanyEntryKind,
     RevenueShareBasis,
     DeductionType,
+    DividendStatus,
     Frequency,
     InvestmentTxnKind,
 )
@@ -373,6 +374,7 @@ class HoldingIn(BaseModel):
     cost_per_unit: Decimal | None = Field(default=None, ge=0, max_digits=20, decimal_places=6)  # per share/coin
     account_id: int | None = None
     notes: str | None = None
+    reinvest_dividends: bool = False  # stocks and ETFs only
 
 
 class HoldingCreateIn(HoldingIn):
@@ -407,6 +409,31 @@ class InvestmentTransactionOut(BaseModel):
     cash_change: Num | None
 
 
+class DividendIn(BaseModel):
+    """A correction to one dividend: what was really paid, and when."""
+
+    amount: Decimal = Field(gt=0, max_digits=14, decimal_places=2)
+    pay_date: date
+
+
+class DividendOut(BaseModel):
+    id: int
+    ticker: str
+    asset_type: AssetType
+    account_id: int | None
+    account_name: str | None
+    ex_date: date
+    pay_date: date
+    pay_date_estimated: bool
+    shares: Num
+    per_share: Num
+    amount: Num
+    status: DividendStatus
+    # Pending: whether it will buy shares. Paid: whether it did.
+    reinvested: bool
+    reinvested_shares: Num | None
+
+
 class HoldingOut(BaseModel):
     id: int
     ticker: str
@@ -417,6 +444,7 @@ class HoldingOut(BaseModel):
     account_id: int | None
     account_name: str | None
     notes: str | None
+    reinvest_dividends: bool
     price: Num | None
     price_date: date | None
     previous_close: Num | None

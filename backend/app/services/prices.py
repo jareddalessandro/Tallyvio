@@ -20,7 +20,7 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
 from app.config import settings
-from app.models import AssetType, Holding, PriceQuote, PriceRefreshRun
+from app.models import AssetType, Dividend, Holding, InvestmentTransaction, InvestmentTxnKind, PriceQuote, PriceRefreshRun
 
 log = logging.getLogger(__name__)
 
@@ -43,6 +43,9 @@ class Quote(NamedTuple):
     # The close this day's change is measured from, when it isn't the day before's close (a dividend went ex
     # this day; see PriceQuote.previous_close). None means the day before's close.
     previous_close: Decimal | None = None
+    # Dividend per share going ex this day, and when it's paid if the provider says.
+    dividend: Decimal | None = None
+    pay_date: date | None = None
 
 
 def fetch_history(ticker: str, period: str) -> list[Quote]:
@@ -115,7 +118,7 @@ def _tiingo_history(ticker: str, period: str) -> list[tuple[date, Decimal]]:
     for d, (close, dividend) in sorted(days.items()):
         # divCash is the dividend going ex that day; the change is measured from yesterday's close less it.
         reference = _less_dividend(quotes[-1].close, dividend) if quotes else None
-        quotes.append(Quote(d, close, reference))
+        quotes.append(Quote(d, close, reference, _decimal(dividend) if reference is not None else None))
     return quotes
 
 
@@ -148,14 +151,33 @@ def _yahoo_history(ticker: str, period: str) -> list[Quote]:
     for ts, val in closes.dropna().items():
         dividend = dividends.get(ts) if dividends is not None else None
         reference = _less_dividend(quotes[-1].close, dividend) if quotes else None
-        quotes.append(Quote(ts.date(), _decimal(val), reference))
+        quotes.append(Quote(ts.date(), _decimal(val), reference, _decimal(dividend) if reference is not None else None))
     if len(quotes) >= 2 and quotes[-1].previous_close is None and not CRYPTO_RE.match(ticker):
         # The daily bars usually only show a dividend from the next day on, but the quote's previous close
         # is adjusted on the ex-date itself.
         reference = _yahoo_reference_close(t, quotes[-1].date, quotes[-2].close)
         if reference is not None:
             quotes[-1] = quotes[-1]._replace(previous_close=reference)
+    last_ex = max((i for i, q in enumerate(quotes) if q.dividend is not None), default=None)
+    if last_ex is not None:
+        quotes[last_ex] = quotes[last_ex]._replace(pay_date=_yahoo_pay_date(t, quotes[last_ex].date))
     return quotes
+
+
+def _yahoo_pay_date(t, ex_date: date) -> date | None:
+    """When the dividend that went ex on `ex_date` is paid. Yahoo gives it for stocks, not funds, and only
+    for the latest (or next) dividend. Best effort: without it the date is estimated."""
+    try:
+        info = t.info
+        ex, pay = info.get("exDividendDate"), info.get("dividendDate")
+        if not ex or not pay:
+            return None
+        # Both are midnight UTC.
+        ex, pay = (datetime.fromtimestamp(v, timezone.utc).date() for v in (ex, pay))
+        return pay if ex == ex_date and ex <= pay <= ex + timedelta(days=120) else None
+    except Exception as exc:  # yfinance raises a variety of exception types
+        log.info("No dividend date from Yahoo's quote: %s", exc)
+        return None
 
 
 def _yahoo_reference_close(t, day: date, close_before: Decimal) -> Decimal | None:
@@ -191,6 +213,45 @@ def store_quotes(db: Session, ticker: str, quotes: list[Quote]) -> None:
         },
     )
     db.execute(stmt)
+    dividends = [
+        {"ticker": ticker, "ex_date": q.date, "amount": q.dividend, "pay_date": q.pay_date}
+        for q in rows
+        if q.dividend is not None
+    ]
+    if dividends:
+        stmt = insert(Dividend).values(dividends)
+        stmt = stmt.on_conflict_do_update(
+            index_elements=["ticker", "ex_date"],
+            set_={
+                "amount": stmt.excluded.amount,
+                # Yahoo moves on to the next dividend's date; keep the one already found.
+                "pay_date": func.coalesce(stmt.excluded.pay_date, Dividend.pay_date),
+            },
+        )
+        db.execute(stmt)
+
+
+def _refresh_period(db: Session, ticker: str) -> str:
+    """How far back to fetch: a week normally, further if the app was off for longer, so no closes or
+    dividends are missed in the gap."""
+    last = db.scalar(select(func.max(PriceQuote.date)).where(PriceQuote.ticker == ticker))
+    if last is None:
+        return "1y"
+    gap = (datetime.now(timezone.utc).date() - last).days
+    return "7d" if gap <= 5 else "1mo" if gap <= 21 else "3mo" if gap <= 75 else "1y"
+
+
+def _recently_sold(db: Session, household_id: int | None) -> set[str]:
+    """Tickers sold in the last two weeks: one sold on or after its ex-date still earns that dividend, which
+    the provider may only list a day later."""
+    query = select(InvestmentTransaction.ticker).where(
+        InvestmentTransaction.kind == InvestmentTxnKind.sell,
+        InvestmentTransaction.asset_type.in_([AssetType.stock, AssetType.etf]),
+        InvestmentTransaction.date >= datetime.now(timezone.utc).date() - timedelta(days=14),
+    )
+    if household_id is not None:
+        query = query.where(InvestmentTransaction.household_id == household_id)
+    return set(db.scalars(query))
 
 
 def has_quotes(db: Session, ticker: str) -> bool:
@@ -208,7 +269,8 @@ def load_ticker(db: Session, ticker: str) -> bool:
 
 def refresh_all(db: Session, household_id: int | None = None) -> PriceRefreshRun:
     """Fetch recent closes for one household's tickers, or (household_id None, the scheduled run) everyone's,
-    then update synced account balances."""
+    then add dividends that are due and update synced account balances."""
+    from app.services.dividends import process_dividends
     from app.services.portfolio import finalize_previous_month, sync_account_snapshots
 
     run = PriceRefreshRun(status="running", household_id=household_id)
@@ -218,23 +280,26 @@ def refresh_all(db: Session, household_id: int | None = None) -> PriceRefreshRun
     query = select(Holding.ticker).where(Holding.asset_type != AssetType.cash)
     if household_id is not None:
         query = query.where(Holding.household_id == household_id)
-    tickers = sorted(set(db.scalars(query)))
+    held = set(db.scalars(query))
+    tickers = sorted(held | _recently_sold(db, household_id))
     failures: list[str] = []
     updated = 0
     for ticker in tickers:
         try:
-            quotes = fetch_history(ticker, "7d" if has_quotes(db, ticker) else "1y")
+            quotes = fetch_history(ticker, _refresh_period(db, ticker))
         except PriceFetchError as exc:
             log.warning("Price fetch failed: %s", exc)
-            failures.append(ticker)
-            continue
+            quotes = []
         if not quotes:
-            failures.append(ticker)
+            if ticker in held:
+                failures.append(ticker)
             continue
         store_quotes(db, ticker, quotes)
         updated += 1
 
     finalize_previous_month(db, household_id)
+    db.commit()  # prices are kept even if a household's dividends fail
+    process_dividends(db, household_id)
     sync_account_snapshots(db, household_id)
 
     run.finished_at = datetime.now(timezone.utc)

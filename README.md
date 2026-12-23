@@ -27,7 +27,7 @@ Everything is bound to `127.0.0.1`, so it's only reachable from this computer. B
 - **Budget** holds expected income and expenses at any frequency (weekly, biweekly, monthly, yearly…), normalized to a monthly amount, including paychecks broken down from gross to take-home.
 - **Income Statement** holds the month's transactions, imported from a bank statement PDF (SoFi) or entered by hand, with unexpected items, notes, and budget vs. actual.
 - **Balance Sheet** records month-end balances for each account and debt, with net worth over time. **Copy from last month** fills in balances that haven't changed. Accounts that sync from Investments are valued automatically from their holdings.
-- **Investments** covers stocks, ETFs, crypto (`BTC` is saved as `BTC-USD`) and cash, with gains, allocation and history.
+- **Investments** covers stocks, ETFs, crypto (`BTC` is saved as `BTC-USD`) and cash, with gains, allocation and history. Dividends are added to the account's cash automatically when they're paid, or buy more shares for holdings set to reinvest them.
 - **Credit Card Info** keeps each card's payment site, benefits and annual fee (never card numbers).
 - **Companies** tracks businesses you have a stake in: owners, income and expenses, revenue shares, and year-end statements.
 - **Categories** lets you add, rename, recolor, or archive categories.
