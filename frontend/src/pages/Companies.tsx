@@ -6,8 +6,8 @@ import { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 
 import { api } from '../api';
-import { EmptyState, PageHeader, SectionCard, useAppMutation } from '../components/common';
-import { money, signedMoney } from '../format';
+import { EmptyState, PageHeader, SectionCard, useAppMutation, useYearParam, YearSelect } from '../components/common';
+import { money, signedMoney, thisYear } from '../format';
 import type { Company, CompanyInput, CompanyListItem } from '../types';
 
 /** "60%" / "33.3333%": up to four decimals, no trailing zeros. */
@@ -15,8 +15,8 @@ export const equity = (n: number) => `${Number(n.toFixed(4))}%`;
 
 export default function CompaniesPage() {
   const [adding, setAdding] = useState(false);
-  const { data: companies = [], isLoading } = useQuery({ queryKey: ['companies'], queryFn: () => api.companies() });
-  const year = companies[0]?.year ?? new Date().getFullYear();
+  const [year, setYear] = useYearParam();
+  const { data: companies = [], isLoading } = useQuery({ queryKey: ['companies', year], queryFn: () => api.companies(year) });
 
   return (
     <>
@@ -24,15 +24,18 @@ export default function CompaniesPage() {
         title="Companies"
         description="Each business's income, expenses, member contributions, and ownership."
         actions={
-          <Button leftSection={<IconPlus size={16} />} onClick={() => setAdding(true)}>
-            Add company
-          </Button>
+          <>
+            {companies.length > 0 && <YearSelect value={year} onChange={setYear} years={companies.flatMap((c) => c.years)} />}
+            <Button leftSection={<IconPlus size={16} />} onClick={() => setAdding(true)}>
+              Add company
+            </Button>
+          </>
         }
       />
 
       {companies.length > 1 && (
         <Box mb="xl">
-          <OwnerShares companies={companies} year={year} />
+          <OwnerShares companies={companies} year={companies[0].year} />
         </Box>
       )}
 
@@ -130,7 +133,7 @@ function CompanyTile({ company: c }: { company: CompanyListItem }) {
     </div>
   );
   return (
-    <Paper component={Link} to={`/companies/${c.id}`} p={{ base: '0.85rem', sm: '1.1rem' }} h="100%" className="tile-link">
+    <Paper component={Link} to={`/companies/${c.id}${c.year === thisYear() ? '' : `?year=${c.year}`}`} p={{ base: '0.85rem', sm: '1.1rem' }} h="100%" className="tile-link">
       <Stack gap="md">
         <div>
           <Text className="headline" fw={700} size="lg" lh={1.25}>

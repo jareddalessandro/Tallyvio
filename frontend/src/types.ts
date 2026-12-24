@@ -404,6 +404,8 @@ export interface CompanyListItem extends Omit<Company, 'products'> {
   net: number;
   contributions_total: number;
   distributions_total: number;
+  /** Years with entries, newest first. */
+  years: number[];
 }
 
 /** funding: money a revenue-share payee paid for their share. A liability repaid by payments to them, not income. */

@@ -5,23 +5,37 @@ import dayjs from 'dayjs';
 import { useState, type FormEvent } from 'react';
 
 import { api } from '../api';
-import { dateLabel, money, perShare, quantity } from '../format';
+import { dateLabel, money, perShare, quantity, thisYear, yearOf } from '../format';
 import type { Dividend, DividendInput } from '../types';
-import { confirmDelete, EmptyState, RowActions, SectionCard, useAppMutation } from './common';
+import { confirmDelete, EmptyState, RowActions, SectionCard, useAppMutation, YearSelect, type YearFilter } from './common';
 
 const PAGE_SIZE = 8;
 const total = (rows: Dividend[]) => rows.reduce((s, d) => s + d.amount, 0);
 
-/** Dividends on their way (soonest first), then the ones received, with this year's total. */
-export function Dividends({ dividends, filtered }: { dividends: Dividend[]; filtered: boolean }) {
+/**
+ * Dividends on their way (soonest first), then the ones received in the chosen year, with its total.
+ * The ones on their way belong to now, so a past year leaves them out.
+ */
+export function Dividends({
+  dividends,
+  filtered,
+  year,
+  onYear,
+}: {
+  dividends: Dividend[];
+  filtered: boolean;
+  year: YearFilter;
+  onYear: (year: YearFilter) => void;
+}) {
   const [page, setPage] = useState(1);
   const [editing, setEditing] = useState<Dividend | null>(null);
   const remove = useAppMutation((id: number) => api.deleteDividend(id), 'Dividend removed');
 
   // The server lists the latest pay date first.
-  const pending = dividends.filter((d) => d.status === 'pending').reverse();
-  const paid = dividends.filter((d) => d.status === 'paid');
-  const thisYear = paid.filter((d) => dayjs(d.pay_date).isSame(dayjs(), 'year'));
+  const isPast = year !== 'all' && year < thisYear();
+  const pending = isPast ? [] : dividends.filter((d) => d.status === 'pending').reverse();
+  const received = dividends.filter((d) => d.status === 'paid');
+  const paid = year === 'all' ? received : received.filter((d) => yearOf(d.pay_date) === year);
   const rows = [...pending, ...paid];
   const pages = Math.max(1, Math.ceil(rows.length / PAGE_SIZE));
   const current = Math.min(page, pages);
@@ -47,11 +61,29 @@ export function Dividends({ dividends, filtered }: { dividends: Dividend[]; filt
   const when = (d: Dividend) => `${d.pay_date_estimated ? 'about ' : ''}${dateLabel(d.pay_date)}`;
 
   return (
-    <SectionCard title="Dividends">
+    <SectionCard
+      title="Dividends"
+      actions={
+        dividends.length > 0 && (
+          <YearSelect<YearFilter>
+            label="Dividends year"
+            value={year}
+            onChange={(y) => {
+              onYear(y);
+              setPage(1);
+            }}
+            years={received.map((d) => yearOf(d.pay_date))}
+            all
+          />
+        )
+      }
+    >
       {rows.length === 0 ? (
         <EmptyState
           message={
-            filtered
+            dividends.length > 0 && year !== 'all'
+              ? `No dividends${isPast ? '' : ' yet'} in ${year}${filtered ? ' for this account' : ''}. Other years are in the year menu.`
+              : filtered
               ? 'No dividends for this account yet.'
               : "Dividends from your stocks and ETFs show up here once they go ex-dividend, and are added to the account's cash when they're paid."
           }
@@ -59,16 +91,18 @@ export function Dividends({ dividends, filtered }: { dividends: Dividend[]; filt
       ) : (
         <>
           <Group gap="xl" mb="md">
+            {!isPast && (
+              <div>
+                <Text className="label-sm">On the way</Text>
+                <Text className="headline num" fw={700} fz="lg">
+                  {money(total(pending))}
+                </Text>
+              </div>
+            )}
             <div>
-              <Text className="label-sm">On the way</Text>
+              <Text className="label-sm">{year === 'all' ? 'Received, all years' : `Received in ${year}`}</Text>
               <Text className="headline num" fw={700} fz="lg">
-                {money(total(pending))}
-              </Text>
-            </div>
-            <div>
-              <Text className="label-sm">Received in {dayjs().year()}</Text>
-              <Text className="headline num" fw={700} fz="lg">
-                {money(total(thisYear))}
+                {money(total(paid))}
               </Text>
             </div>
           </Group>

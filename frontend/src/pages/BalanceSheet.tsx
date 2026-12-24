@@ -49,6 +49,8 @@ import {
   StatCard,
   useAppMutation,
   useCanEdit,
+  YearSelect,
+  type YearFilter,
 } from '../components/common';
 import {
   ASSET_SUBTYPES,
@@ -60,6 +62,8 @@ import {
   signedPercent,
   subtypeLabel,
   thisMonth,
+  thisYear,
+  yearOf,
 } from '../format';
 import type { Account, AccountInput, AccountKind, BalanceRow } from '../types';
 
@@ -98,13 +102,19 @@ const draftFrom = (rows: BalanceRow[]): Draft =>
 
 export default function BalanceSheetPage() {
   const [month, setMonth] = useState(thisMonth);
+  // The net worth chart's year: the current one until you pick another or open a month from a different year.
+  const [chartYear, setChartYear] = useState<YearFilter>(thisYear);
+  const changeMonth = (next: string) => {
+    setMonth(next);
+    if (chartYear !== 'all' && yearOf(next) !== yearOf(month)) setChartYear(Math.min(yearOf(next), thisYear()));
+  };
   const [editing, setEditing] = useState<Editing>(null);
   const [draft, setDraft] = useState<Draft>({});
   const canEdit = useCanEdit();
   const [trendView, setTrendView] = useState<'net' | 'split'>('net');
 
   const { data: sheet } = useQuery({ queryKey: ['balance-sheet', month], queryFn: () => api.balanceSheet(month) });
-  const { data: trend = [] } = useQuery({ queryKey: ['net-worth-trend'], queryFn: () => api.netWorthTrend(36) });
+  const { data: trend = [] } = useQuery({ queryKey: ['net-worth-trend'], queryFn: () => api.netWorthTrend(240) });
 
   // Reset the editable balances whenever fresh data for a month arrives.
   useEffect(() => {
@@ -335,13 +345,18 @@ export default function BalanceSheetPage() {
     );
   };
 
-  const trendData = trend.map((p) => ({
+  // A year opens on the December before it, so the line shows the whole year's change (and January has
+  // something to compare with).
+  const shownTrend =
+    chartYear === 'all' ? trend : trend.filter((p) => p.month >= `${chartYear - 1}-12` && p.month <= `${chartYear}-12`);
+  const trendYears = trend.filter((p) => p.net_worth != null).map((p) => yearOf(p.month));
+  const trendData = shownTrend.map((p) => ({
     month: monthShort(p.month),
     'Net worth': p.net_worth,
     Assets: p.assets,
     Liabilities: p.liabilities,
   }));
-  const recordedMonths = trend.filter((p) => p.net_worth != null).length;
+  const recordedMonths = shownTrend.filter((p) => p.net_worth != null).length;
 
   return (
     <>
@@ -350,7 +365,7 @@ export default function BalanceSheetPage() {
         description="Month-end balances for every account and debt."
         actions={
           <>
-            <MonthSwitcher value={month} onChange={setMonth} />
+            <MonthSwitcher value={month} onChange={changeMonth} />
             <Editable>
               <Button leftSection={<IconPlus size={16} />} onClick={() => setEditing({ account: null })}>
                 Add account
@@ -478,21 +493,30 @@ export default function BalanceSheetPage() {
         </SectionCard>
 
         <SectionCard
-          title="Net worth over time"
+          title={chartYear === 'all' ? 'Net worth over time' : `Net worth · ${chartYear}`}
           actions={
-            <SegmentedControl
-              size="xs"
-              value={trendView}
-              onChange={(v) => setTrendView(v as 'net' | 'split')}
-              data={[
-                { value: 'net', label: 'Net worth' },
-                { value: 'split', label: 'Assets & liabilities' },
-              ]}
-            />
+            <>
+              <SegmentedControl
+                size="xs"
+                value={trendView}
+                onChange={(v) => setTrendView(v as 'net' | 'split')}
+                data={[
+                  { value: 'net', label: 'Net worth' },
+                  { value: 'split', label: 'Assets & liabilities' },
+                ]}
+              />
+              <YearSelect<YearFilter> label="Chart year" value={chartYear} onChange={setChartYear} years={trendYears} all />
+            </>
           }
         >
           {recordedMonths < 2 ? (
-            <EmptyState message="Record balances for at least two months to see the trend." />
+            <EmptyState
+              message={
+                chartYear === 'all' || trendYears.length < 2
+                  ? 'Record balances for at least two months to see the trend.'
+                  : `Not enough balances to chart ${chartYear}. Other years are in the year menu.`
+              }
+            />
           ) : trendView === 'net' ? (
             <AreaChart
               h={260}
@@ -508,7 +532,7 @@ export default function BalanceSheetPage() {
               yAxisProps={{
                 tickFormatter: (v: number) => moneyCompact(v),
                 width: 70,
-                ...fittedAxis(trend.flatMap((p) => (p.net_worth == null ? [] : [p.net_worth]))),
+                ...fittedAxis(shownTrend.flatMap((p) => (p.net_worth == null ? [] : [p.net_worth]))),
               }}
               gridAxis="x"
               strokeDasharray="0"
@@ -533,7 +557,7 @@ export default function BalanceSheetPage() {
               strokeDasharray="0"
             />
           )}
-          {recordedMonths >= 2 && trend.some((p) => p.net_worth == null) && (
+          {recordedMonths >= 2 && shownTrend.some((p) => p.net_worth == null) && (
             <Text size="xs" c="dimmed" mt="xs">
               Months with no balances recorded are bridged with a straight line.
             </Text>

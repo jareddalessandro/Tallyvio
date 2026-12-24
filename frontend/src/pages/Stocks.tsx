@@ -61,10 +61,12 @@ import {
   SortableTh,
   StatCard,
   useAppMutation,
+  YearSelect,
   type SortDir,
+  type YearFilter,
 } from '../components/common';
 import { Dividends } from '../components/Dividends';
-import { dateLabel, money, moneyCompact, percent, perShare, quantity, signedMoney, signedPercent } from '../format';
+import { dateLabel, money, moneyCompact, percent, perShare, quantity, signedMoney, signedPercent, thisYear, yearOf } from '../format';
 import type {
   AssetType,
   Holding,
@@ -158,6 +160,9 @@ export default function StocksPage() {
     accountFilter === UNASSIGNED ? 'Unassigned' : accounts.find((a) => a.id === accountFilter)?.name ?? 'this account';
   // The Ledger follows the account selector, then the ledger's own holding search.
   const [ledgerSearch, setLedgerSearch] = useState('');
+  // Both cards show the current year until you pick another; each has its own choice.
+  const [ledgerYear, setLedgerYear] = useState<YearFilter>(thisYear);
+  const [dividendYear, setDividendYear] = useState<YearFilter>(thisYear);
   const accountLedger =
     accountFilter == null
       ? ledger
@@ -166,8 +171,9 @@ export default function StocksPage() {
     accountFilter == null
       ? dividends
       : dividends.filter((d) => (accountFilter === UNASSIGNED ? d.account_id == null : d.account_id === accountFilter));
-  const ledgerTickers = [...new Set(accountLedger.map(ledgerTicker))].sort((a, b) => a.localeCompare(b));
-  const ledgerShown = filterLedger(accountLedger, ledgerSearch);
+  const yearLedger = ledgerYear === 'all' ? accountLedger : accountLedger.filter((t) => yearOf(t.date) === ledgerYear);
+  const ledgerTickers = [...new Set(yearLedger.map(ledgerTicker))].sort((a, b) => a.localeCompare(b));
+  const ledgerShown = filterLedger(yearLedger, ledgerSearch);
   const shown =
     accountFilter == null
       ? holdings
@@ -242,6 +248,8 @@ export default function StocksPage() {
   const chartData = history.map((p) => ({ date: dayjs(p.date).format('MMM D'), Value: p.value }));
   const rangePerf = performance(history, range);
   const ytd = performance(ytdHistory, 'YTD');
+  // In the first days of January there's only last year's final close, until the market opens again.
+  const awaitingFirstClose = ytdHistory.length === 1 && !dayjs(ytdHistory[0].date).isAfter(rangeStart('YTD'), 'day');
 
   return (
     <>
@@ -335,7 +343,10 @@ export default function StocksPage() {
               </span>
             )
           }
-          footer={ytd.pct != null ? `${signedPercent(ytd.pct)} ${ytd.label}` : 'Not enough price history yet'}
+          footer={ytd.pct != null ? `${signedPercent(ytd.pct)} ${ytd.label}` : awaitingFirstClose
+                ? `Starts with ${thisYear()}'s first close`
+                : 'Not enough price history yet'
+          }
         />
       </SimpleGrid>
 
@@ -540,7 +551,13 @@ export default function StocksPage() {
         )}
 
         {(dividends.length > 0 || holdings.some((h) => paysDividends(h.asset_type))) && (
-          <Dividends key={accountParam ?? ''} dividends={dividendsShown} filtered={accountFilter != null} />
+          <Dividends
+            key={accountParam ?? ''}
+            dividends={dividendsShown}
+            filtered={accountFilter != null}
+            year={dividendYear}
+            onYear={setDividendYear}
+          />
         )}
 
         {(holdings.length > 0 || ledger.length > 0) && (
@@ -550,24 +567,36 @@ export default function StocksPage() {
               accountLedger.length > 0 || ledgerSearch ? (
                 // Type to narrow by any part of a ticker; the suggestions list the holdings in the ledger
                 // (they filter as you type, so a long list stays usable).
-                <Autocomplete
-                  placeholder="Search holding"
-                  aria-label="Search the ledger by holding"
-                  leftSection={<IconSearch size={16} stroke={1.6} />}
-                  data={ledgerTickers}
-                  value={ledgerSearch}
-                  onChange={setLedgerSearch}
-                  clearable
-                  w={{ base: '100%', xs: 220 }}
-                />
+                <Group gap="xs" wrap="nowrap" w={{ base: '100%', xs: 'auto' }}>
+                  <Autocomplete
+                    placeholder="Search holding"
+                    aria-label="Search the ledger by holding"
+                    leftSection={<IconSearch size={16} stroke={1.6} />}
+                    data={ledgerTickers}
+                    value={ledgerSearch}
+                    onChange={setLedgerSearch}
+                    clearable
+                    w={{ base: 'auto', xs: 220 }}
+                    style={phone ? { flex: 1, minWidth: 0 } : undefined}
+                  />
+                  <YearSelect<YearFilter>
+                    label="Ledger year"
+                    value={ledgerYear}
+                    onChange={setLedgerYear}
+                    years={accountLedger.map((t) => yearOf(t.date))}
+                    all
+                  />
+                </Group>
               ) : undefined
             }
           >
             <Ledger
-              key={`${accountParam ?? ''}|${ledgerSearch}`}
+              key={`${accountParam ?? ''}|${ledgerYear}|${ledgerSearch}`}
               entries={ledgerShown}
               filtered={accountFilter != null}
               search={ledgerSearch.trim()}
+              year={ledgerYear}
+              otherYears={accountLedger.length > yearLedger.length}
             />
           </SectionCard>
         )}
@@ -1198,8 +1227,21 @@ function filterLedger(entries: InvestmentTransaction[], search: string) {
   return exact.length > 0 ? exact : entries.filter((t) => ledgerTicker(t).toLowerCase().includes(q));
 }
 
-/** Every recorded buy, sell, deposit, withdrawal and dividend, newest first. Deleting an entry only removes the record. */
-function Ledger({ entries, filtered, search }: { entries: InvestmentTransaction[]; filtered: boolean; search: string }) {
+/** The chosen year's buys, sells, deposits, withdrawals and dividends, newest first. Deleting an entry only removes the record. */
+function Ledger({
+  entries,
+  filtered,
+  search,
+  year,
+  otherYears,
+}: {
+  entries: InvestmentTransaction[];
+  filtered: boolean;
+  search: string;
+  year: YearFilter;
+  /** Whether the ledger has entries outside the chosen year. */
+  otherYears: boolean;
+}) {
   const [page, setPage] = useState(1);
   const remove = useAppMutation((id: number) => api.deleteInvestmentTransaction(id), 'Ledger entry deleted');
   const pages = Math.max(1, Math.ceil(entries.length / LEDGER_PAGE_SIZE));
@@ -1231,7 +1273,11 @@ function Ledger({ entries, filtered, search }: { entries: InvestmentTransaction[
       <EmptyState
         message={
           search
-            ? `No entries for a holding matching “${search}”${filtered ? ' in this account' : ''}.`
+            ? `No entries${year === 'all' ? '' : ` in ${year}`} for a holding matching “${search}”${filtered ? ' in this account' : ''}.${
+                otherYears ? ' Other years are in the year menu.' : ''
+              }`
+            : otherYears
+            ? `Nothing recorded in ${year}${filtered ? ' for this account' : ''}. Other years are in the year menu.`
             : filtered
             ? 'Nothing recorded for this account yet.'
             : 'Buys, sells, deposits, withdrawals and dividends show up here as you record them (use Buy or sell on a holding).'
@@ -1415,7 +1461,8 @@ function Ledger({ entries, filtered, search }: { entries: InvestmentTransaction[
         {sales.length > 0 ? (
           <Group gap={6}>
             <Text size="sm" c="dimmed">
-              Realized gain{search ? ` on ${search.toUpperCase()}` : ''}
+              Realized gain{year === 'all' ? '' : ` in ${year}`}
+              {search ? ` on ${search.toUpperCase()}` : ''}
               {filtered ? ' in this account' : ''}:
             </Text>
             <Delta value={realized} />
