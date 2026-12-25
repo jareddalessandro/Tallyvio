@@ -19,6 +19,9 @@ export const signedPercent = (n: number) => `${n > 0 ? '+' : n < 0 ? '−' : ''}
 
 // Months travel as 'YYYY-MM'.
 export const thisMonth = () => dayjs().format('YYYY-MM');
+export const thisYear = () => dayjs().year();
+/** The year of a 'YYYY-MM' month or 'YYYY-MM-DD' date. */
+export const yearOf = (value: string) => Number(value.slice(0, 4));
 export const shiftMonth = (month: string, n: number) => dayjs(`${month}-01`).add(n, 'month').format('YYYY-MM');
 export const monthLabel = (month: string) => dayjs(`${month}-01`).format('MMMM YYYY');
 export const monthShort = (month: string) => dayjs(`${month}-01`).format("MMM 'YY");

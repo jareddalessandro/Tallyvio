@@ -60,9 +60,10 @@ import {
   StatCard,
   useAppMutation,
   useCanEdit,
+  YearSelect,
   type SortDir,
 } from '../components/common';
-import { money, monthLabel, moneyCompact, SERIES_ORDER, signedMoney, thisMonth } from '../format';
+import { money, monthLabel, moneyCompact, SERIES_ORDER, signedMoney, thisMonth, thisYear, yearOf } from '../format';
 import type {
   CategoryKind,
   IncomeStatement,
@@ -153,6 +154,9 @@ function sortUnexpected(rows: Transaction[], sort: UnexpectedSort): Transaction[
   return [...rows].sort(compare[sort]);
 }
 
+/** Months to ask the trend for: this year so far and the nine full years before it (the API's limit is 120). */
+const trendMonths = () => Number(thisMonth().slice(5)) + 9 * 12;
+
 /** Description or category, like the Transactions table's search. */
 function matchesSearch(t: Transaction, term: string) {
   return !term || t.description.toLowerCase().includes(term) || t.category.name.toLowerCase().includes(term);
@@ -160,6 +164,12 @@ function matchesSearch(t: Transaction, term: string) {
 
 export default function IncomeStatementPage() {
   const [month, setMonth] = useState(thisMonth);
+  // The year chart's year: the current one until you pick another or open a month from a different year.
+  const [chartYear, setChartYear] = useState(thisYear);
+  const changeMonth = (next: string) => {
+    setMonth(next);
+    if (yearOf(next) !== yearOf(month)) setChartYear(Math.min(yearOf(next), thisYear()));
+  };
   const [filter, setFilter] = useState<Filter>('all');
   const [search, setSearch] = useState('');
   const [editing, setEditing] = useState<Editing>(null);
@@ -180,7 +190,7 @@ export default function IncomeStatementPage() {
     queryKey: ['income-statement', month],
     queryFn: () => api.incomeStatement(month),
   });
-  const { data: trend = [] } = useQuery({ queryKey: ['income-trend'], queryFn: () => api.incomeTrend(12) });
+  const { data: trend = [] } = useQuery({ queryKey: ['income-trend'], queryFn: () => api.incomeTrend(trendMonths()) });
   const { data: imports = [] } = useQuery({ queryKey: ['statement-imports', month], queryFn: () => api.statementImports(month) });
   const { data: accounts = [] } = useQuery({ queryKey: ['accounts', 'all'], queryFn: () => api.accounts(true) });
   const { data: categories = [] } = useQuery({ queryKey: ['categories'], queryFn: () => api.categories() });
@@ -231,10 +241,11 @@ export default function IncomeStatementPage() {
     () => sortUnexpected(allUnexpected.filter((t) => matchesSearch(t, unexpectedTerm)), unexpectedSort),
     [allUnexpected, unexpectedTerm, unexpectedSort],
   );
-  // The chart and its totals cover this calendar year only. The trend spans the last 12 months, so it
-  // always holds January through now, and each month follows its own totals source (statement or manual).
-  const year = thisMonth().slice(0, 4);
-  const yearTrend = trend.filter((p) => p.month.startsWith(year));
+  // The chart and its totals cover one calendar year (through now, for the current one). Each month
+  // follows its own totals source (statement or manual).
+  const yearTrend = trend.filter((p) => yearOf(p.month) === chartYear);
+  const trendYears = trend.filter((p) => p.income || p.expenses).map((p) => yearOf(p.month));
+  const isThisYear = chartYear === thisYear();
   // Just the month's name: the card title gives the year.
   const trendData = yearTrend.map((p) => ({
     month: dayjs(`${p.month}-01`).format('MMM'),
@@ -280,7 +291,7 @@ export default function IncomeStatementPage() {
         }
         actions={
           <>
-            <MonthSwitcher value={month} onChange={setMonth} />
+            <MonthSwitcher value={month} onChange={changeMonth} />
             <Editable>
               <Button variant="default" leftSection={<IconPlus size={16} />} onClick={() => setEditing({ txn: null })}>
                 Add transaction
@@ -551,7 +562,10 @@ export default function IncomeStatementPage() {
           )}
         </SectionCard>
 
-        <SectionCard title={`Income vs. expenses · ${year}`}>
+        <SectionCard
+          title={`Income vs. expenses · ${chartYear}`}
+          actions={<YearSelect label="Chart year" value={chartYear} onChange={setChartYear} years={trendYears} />}
+        >
           {hasTrend && (
             <SimpleGrid cols={3} spacing="sm" mb="md">
               {/* The card title names the year; phones drop "YTD", which wrapped the labels there. */}
@@ -561,7 +575,7 @@ export default function IncomeStatementPage() {
                 { label: 'Net', value: ytd.income - ytd.expenses },
               ].map((f) => (
                 <div key={f.label}>
-                  <Text className="label-sm">{phone ? f.label : `${f.label} YTD`}</Text>
+                  <Text className="label-sm">{phone || !isThisYear ? f.label : `${f.label} YTD`}</Text>
                   <Text
                     className={`headline num${f.label.startsWith('Net') && f.value < 0 ? ' delta-down' : ''}`}
                     fw={700}
@@ -600,12 +614,18 @@ export default function IncomeStatementPage() {
               maxBarWidth={phone ? 10 : 24}
             />
           ) : (
-            <EmptyState message={`Your ${year} months will appear here as you add transactions.`} />
+            <EmptyState
+              message={
+                isThisYear
+                  ? `Your ${chartYear} months will appear here as you add transactions.`
+                  : `No income or expenses recorded in ${chartYear}.`
+              }
+            />
           )}
         </SectionCard>
       </Stack>
 
-      <StatementImportModal opened={importing} onClose={() => setImporting(false)} onImported={setMonth} />
+      <StatementImportModal opened={importing} onClose={() => setImporting(false)} onImported={changeMonth} />
 
       <Modal
         opened={editing !== null}

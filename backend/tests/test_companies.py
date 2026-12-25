@@ -66,6 +66,12 @@ def test_company_entries_and_summary(client):
 
     listed = client.get("/api/companies", params={"year": 2026}).json()
     assert listed[0]["net"] == 1200 and listed[0]["contributions_total"] == 3000
+    # A past year has its own figures, and the list says which years there are to pick.
+    assert listed[0]["years"] == [2026, 2025]
+    earlier = client.get("/api/companies", params={"year": 2025}).json()[0]
+    assert (earlier["year"], earlier["years"]) == (2025, [2026, 2025])
+    past = client.get(f"/api/companies/{cid}/summary", params={"year": 2025}).json()
+    assert (earlier["income"], earlier["expenses"], earlier["net"]) == (past["income"], past["expenses"], past["net"])
 
     # A member with contributions can't be removed; the whole company can.
     assert client.delete(f"/api/companies/{cid}/members/{sam['id']}").status_code == 409

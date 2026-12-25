@@ -30,7 +30,9 @@ import {
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { createContext, useContext, type ReactNode } from 'react';
 
-import { shiftMonth, signedMoney } from '../format';
+import { useSearchParams } from 'react-router-dom';
+
+import { shiftMonth, signedMoney, thisYear } from '../format';
 
 export function PageHeader({ title, description, actions }: { title: string; description?: ReactNode; actions?: ReactNode }) {
   return (
@@ -360,6 +362,48 @@ export function MonthSwitcher({ value, onChange }: { value: string; onChange: (m
       </Tooltip>
     </Group>
   );
+}
+
+export type YearFilter = number | 'all';
+
+/**
+ * Picks which year a card or page shows. The current year and the chosen one are always listed, with
+ * whichever others are passed in `years` (duplicates are fine). `all` adds an "All years" choice.
+ */
+export function YearSelect<T extends YearFilter = number>({
+  label = 'Year',
+  value,
+  onChange,
+  years,
+  all,
+}: {
+  label?: string;
+  value: T;
+  onChange: (year: T) => void;
+  years: number[];
+  all?: 'all' extends T ? boolean : never;
+}) {
+  const listed = [...new Set([thisYear(), ...(value === 'all' ? [] : [Number(value)]), ...years])].sort((a, b) => b - a);
+  return (
+    <Select
+      aria-label={label}
+      w={all ? 120 : 100}
+      style={{ flexShrink: 0 }}
+      data={[...listed.map(String), ...(all ? [{ value: 'all', label: 'All years' }] : [])]}
+      value={String(value)}
+      onChange={(v) => v && onChange((v === 'all' ? v : Number(v)) as T)}
+      allowDeselect={false}
+      comboboxProps={{ withinPortal: true }}
+    />
+  );
+}
+
+/** A page's year, kept in the address (?year=2026) so links can open a past one. Without it, the current year. */
+export function useYearParam(): [number, (year: number) => void] {
+  const [params, setParams] = useSearchParams();
+  const asked = Number(params.get('year'));
+  const year = Number.isInteger(asked) && asked >= 1900 && asked <= 2200 ? asked : thisYear();
+  return [year, (y) => setParams(y === thisYear() ? {} : { year: String(y) }, { replace: true })];
 }
 
 /**

@@ -58,6 +58,8 @@ import {
   StatCard,
   useAppMutation,
   useCanEdit,
+  useYearParam,
+  YearSelect,
   type SortDir,
 } from '../components/common';
 import { ExpenseDonut } from '../components/ExpenseDonut';
@@ -178,7 +180,7 @@ export default function CompanyPage() {
   const id = Number(useParams().id);
   const navigate = useNavigate();
   const thisYear = dayjs().year();
-  const [year, setYear] = useState(thisYear);
+  const [year, setYear] = useYearParam();
   const [filter, setFilter] = useState<Filter>('all');
   const [editingCompany, setEditingCompany] = useState(false);
   const [editingEntry, setEditingEntry] = useState<EntryEditing>(null);
@@ -226,7 +228,6 @@ export default function CompanyPage() {
   if (!company) return null;
 
   const memberName = (memberId: number | null) => company.members.find((m) => m.id === memberId)?.name ?? '—';
-  const years = Array.from(new Set([thisYear, year, ...(summary?.years ?? [])])).sort((a, b) => b - a);
   const productName = (productId: number | null) => company.products.find((p) => p.id === productId)?.name;
   const payeeName = (shareId: number | null) => shares.find((s) => s.id === shareId)?.payee;
   const hasProducts = company.products.length > 0;
@@ -301,7 +302,7 @@ export default function CompanyPage() {
     <>
       <Anchor
         component={Link}
-        to="/companies"
+        to={`/companies${year === thisYear ? '' : `?year=${year}`}`}
         size="sm"
         c="dimmed"
         mb="xs"
@@ -316,14 +317,7 @@ export default function CompanyPage() {
         description={company.description ?? 'Income, expenses, member contributions, and ownership.'}
         actions={
           <>
-            <Select
-              aria-label="Year"
-              w={100}
-              data={years.map(String)}
-              value={String(year)}
-              onChange={(v) => v && setYear(Number(v))}
-              allowDeselect={false}
-            />
+            <YearSelect value={year} onChange={setYear} years={summary?.years ?? []} />
             {me?.auth_mode === 'google' && company.role === 'owner' && (
               <Button variant="default" component={Link} to={`/sharing#company-${id}`} leftSection={<IconUsers size={16} />}>
                 Share

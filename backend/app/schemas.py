@@ -689,6 +689,8 @@ class CompanyListItem(BaseModel):
     net: Num
     contributions_total: Num
     distributions_total: Num
+    # Years that have entries, newest first, for the year picker.
+    years: list[int]
 
 
 class RevenueShareIn(BaseModel):

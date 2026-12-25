@@ -107,6 +107,14 @@ def _totals_by_kind(db: Session, company_id: int, year: int) -> dict[CompanyEntr
     return {kind: total for kind, total in rows}
 
 
+def _entry_years(db: Session, company_id: int) -> list[int]:
+    """Years the company has entries in, newest first."""
+    year = extract("year", CompanyEntry.date)
+    return [int(y) for y in db.scalars(
+        select(year).where(CompanyEntry.company_id == company_id).group_by(year).order_by(year.desc())
+    )]
+
+
 MEMBER_KINDS = (CompanyEntryKind.contribution, CompanyEntryKind.distribution)
 
 
@@ -171,6 +179,7 @@ def list_companies(user: UserDep, year: int | None = YEAR, db: Session = Depends
             net=income - expenses,
             contributions_total=_all_time_total(db, company.id, CompanyEntryKind.contribution),
             distributions_total=_all_time_total(db, company.id, CompanyEntryKind.distribution),
+            years=_entry_years(db, company.id),
         ))
     return items
 
@@ -423,11 +432,6 @@ def company_summary(company_id: int, ctx: CompanyDep, year: int | None = YEAR):
     distributed_year = by_member(CompanyEntryKind.distribution, *this_year)
     distributed_total = by_member(CompanyEntryKind.distribution)
 
-    year_col = extract("year", CompanyEntry.date)
-    years = db.scalars(
-        select(year_col).where(CompanyEntry.company_id == company_id).group_by(year_col).order_by(year_col.desc())
-    ).all()
-
     def categories(kind: CompanyEntryKind) -> list[str]:
         return list(db.scalars(
             select(CompanyEntry.category)
@@ -482,7 +486,7 @@ def company_summary(company_id: int, ctx: CompanyDep, year: int | None = YEAR):
             )
             for r in product_breakdown(year_entries, company.products, cost_cats, repaid)
         ],
-        years=[int(y) for y in years],
+        years=_entry_years(db, company_id),
         income_categories=categories(CompanyEntryKind.income),
         expense_categories=categories(CompanyEntryKind.expense),
     )
