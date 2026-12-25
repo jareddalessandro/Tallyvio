@@ -2,6 +2,7 @@ import { ActionIcon, Alert, AppShell, Avatar, Burger, Center, Group, Loader, Nav
 import { useDisclosure } from '@mantine/hooks';
 import {
   IconBriefcase,
+  IconCalendarStats,
   IconChartLine,
   IconCreditCard,
   IconDatabaseExport,
@@ -38,12 +39,14 @@ import { PrivacyPage, TermsPage } from './pages/Legal';
 import OnboardingPage from './pages/Onboarding';
 import SharingPage from './pages/Sharing';
 import StocksPage from './pages/Stocks';
+import YearInReviewPage from './pages/YearInReview';
 
 const NAV = [
   { to: '/budget', label: 'Budget', icon: IconTargetArrow },
   { to: '/income-statement', label: 'Income Statement', icon: IconReceipt2 },
   { to: '/balance-sheet', label: 'Balance Sheet', icon: IconScale },
   { to: '/investments', label: 'Investments', icon: IconChartLine },
+  { to: '/year-in-review', label: 'Year in Review', icon: IconCalendarStats },
   { to: '/credit-cards', label: 'Credit Card Info', icon: IconCreditCard },
   { to: '/companies', label: 'Companies', icon: IconBriefcase },
   { to: '/settings', label: 'Categories', icon: IconSettings },
@@ -216,6 +219,7 @@ function Shell({ me, site }: { me: Me | undefined; site: Site | undefined }) {
           <Route path="/investments" element={<StocksPage />} />
           {/* The tab used to be called Stocks; keep old links (and their ?account=) working. */}
           <Route path="/stocks" element={<StocksRedirect />} />
+          <Route path="/year-in-review" element={<YearInReviewPage />} />
           <Route path="/credit-cards" element={<CreditCardsPage />} />
           <Route path="/companies" element={<CompaniesPage />} />
           <Route path="/companies/:id" element={<CompanyPage />} />

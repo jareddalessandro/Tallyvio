@@ -48,6 +48,7 @@ import type {
   TotalsFrom,
   Transaction,
   TransactionInput,
+  YearReview,
 } from './types';
 
 export class ApiError extends Error {
@@ -192,6 +193,8 @@ export const api = {
   deleteTransaction: (id: number) => request<void>('DELETE', `/transactions/${id}`),
   incomeStatement: (month: string) => get<IncomeStatement>(`/income-statement${qs({ month })}`),
   incomeTrend: (months = 12) => get<IncomeTrendPoint[]>(`/income-statement/trend${qs({ months })}`),
+  yearReview: (year: number) => get<YearReview>(`/year-review${qs({ year })}`),
+  downloadYearReview: (year: number) => download(`/year-review/pdf${qs({ year })}`),
   setMonthNotes: (month: string, notes: string) => request<void>('PUT', '/income-statement/notes', { month, notes }),
   setTotalsFrom: (month: string, totals_from: TotalsFrom) =>
     request<void>('PUT', '/income-statement/totals-from', { month, totals_from }),

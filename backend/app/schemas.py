@@ -365,6 +365,66 @@ class IncomeTrendPoint(BaseModel):
     unexpected_expenses: Num
 
 
+# ---------- Year in review ----------
+
+class YearTotals(BaseModel):
+    income: Num
+    expenses: Num
+    net: Num
+    savings_rate: Num | None  # net / income, null without income
+
+
+class YearReviewMonth(BaseModel):
+    month: str
+    income: Num
+    expenses: Num
+    net: Num
+    recorded: bool
+
+
+class YearNetWorthGroup(BaseModel):
+    name: str  # Cash, Investments, Other assets or Liabilities (positive amounts owed)
+    start: Num
+    end: Num
+
+
+class YearNetWorth(BaseModel):
+    start_month: str
+    end_month: str
+    start: Num
+    end: Num
+    groups: list[YearNetWorthGroup]
+    new_accounts: list[str]  # had no balance at the start
+    # The last month with any balances, and the active accounts still without one there.
+    latest_month: str
+    missing_accounts: list[str]
+
+
+class YearReviewTicker(BaseModel):
+    ticker: str
+    asset_type: AssetType
+    dividends: Num
+    sales: Num  # proceeds
+    realized_gain: Num | None  # null without a sale that had a cost
+    sales_without_cost: int
+
+
+class YearReview(BaseModel):
+    year: int
+    years: list[int]  # with anything recorded, newest first
+    is_complete: bool  # the year is over
+    through: date
+    totals: YearTotals
+    previous: YearTotals | None  # the year before, when both years have all twelve months
+    months: list[YearReviewMonth]
+    net_worth: YearNetWorth | None
+    dividends: Num
+    realized_gain: Num | None
+    investments: list[YearReviewTicker]
+    dividends_since: date | None  # set when it's after January 1
+    ledger_since: date | None
+
+
 # ---------- Holdings / prices ----------
 
 class HoldingIn(BaseModel):

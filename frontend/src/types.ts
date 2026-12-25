@@ -237,6 +237,53 @@ export interface IncomeTrendPoint {
   unexpected_expenses: number;
 }
 
+export interface YearTotals {
+  income: number;
+  expenses: number;
+  net: number;
+  /** Net as a share of income; null without income. */
+  savings_rate: number | null;
+}
+
+export interface YearNetWorth {
+  start_month: string;
+  end_month: string;
+  start: number;
+  end: number;
+  /** Cash, Investments, Other assets, Liabilities (amounts owed, positive); only those with a balance. */
+  groups: { name: string; start: number; end: number }[];
+  /** Accounts with no balance at the start. */
+  new_accounts: string[];
+  /** The last month with any balances, and the active accounts still without one there. */
+  latest_month: string;
+  missing_accounts: string[];
+}
+
+export interface YearReview {
+  year: number;
+  years: number[];
+  is_complete: boolean;
+  through: string;
+  totals: YearTotals;
+  /** The year before, when both years have all twelve months recorded. */
+  previous: YearTotals | null;
+  months: { month: string; income: number; expenses: number; net: number; recorded: boolean }[];
+  net_worth: YearNetWorth | null;
+  dividends: number;
+  realized_gain: number | null;
+  investments: {
+    ticker: string;
+    asset_type: AssetType;
+    dividends: number;
+    sales: number;
+    realized_gain: number | null;
+    sales_without_cost: number;
+  }[];
+  /** Set when dividends or the ledger only started being tracked after January 1. */
+  dividends_since: string | null;
+  ledger_since: string | null;
+}
+
 export interface Holding {
   id: number;
   ticker: string;

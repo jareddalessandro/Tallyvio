@@ -1,0 +1,341 @@
+import { BarChart } from '@mantine/charts';
+import { Anchor, Button, Grid, SimpleGrid, Table, Text } from '@mantine/core';
+import { useMediaQuery } from '@mantine/hooks';
+import { notifications } from '@mantine/notifications';
+import { IconDownload } from '@tabler/icons-react';
+import { useQuery } from '@tanstack/react-query';
+import dayjs from 'dayjs';
+import { useState, type ReactNode } from 'react';
+import { Link } from 'react-router-dom';
+
+import { api } from '../api';
+import { Delta, EmptyState, PageHeader, SectionCard, StatCard, useYearParam, YearSelect } from '../components/common';
+import { dateLabel, money, moneyCompact, monthLabel, monthShort, percent, SERIES_ORDER, signedMoney, signedPercent } from '../format';
+import type { YearNetWorth, YearReview } from '../types';
+
+const cents = (n: number) => Math.round(n * 100) / 100;
+
+export default function YearInReviewPage() {
+  const [year, setYear] = useYearParam();
+  const [downloading, setDownloading] = useState(false);
+  const { data } = useQuery({ queryKey: ['year-review', year], queryFn: () => api.yearReview(year) });
+
+  const downloadPdf = async () => {
+    setDownloading(true);
+    try {
+      await api.downloadYearReview(year);
+    } catch (e) {
+      notifications.show({ title: "Couldn't download the PDF", message: (e as Error).message, color: 'red' });
+    } finally {
+      setDownloading(false);
+    }
+  };
+
+  return (
+    <>
+      <PageHeader
+        title="Year in Review"
+        description={
+          data && !data.is_complete && data.months.length > 0
+            ? `${data.year} so far, through ${dateLabel(data.through)}.`
+            : 'What you earned, spent and saved, and how your net worth moved.'
+        }
+        actions={
+          <>
+            <YearSelect value={year} onChange={setYear} years={data?.years ?? []} />
+            <Button leftSection={<IconDownload size={16} />} onClick={downloadPdf} loading={downloading}>
+              Download PDF
+            </Button>
+          </>
+        }
+      />
+      {data && <Review review={data} />}
+    </>
+  );
+}
+
+function Review({ review: r }: { review: YearReview }) {
+  const { totals, previous, net_worth: nw } = r;
+  const recorded = r.months.filter((m) => m.recorded).length;
+  const unrecorded = r.months.length - recorded;
+  const vsLastYear = `vs. ${r.year - 1}`;
+  const nwChange = nw && nw.start_month !== nw.end_month ? cents(nw.end - nw.start) : null;
+
+  return (
+    <>
+      <SimpleGrid cols={{ base: 2, md: 3 }} spacing={{ base: 'sm', sm: 'lg' }} mb="xl">
+        <StatCard
+          label="Income"
+          value={money(totals.income)}
+          footer={
+            previous ? (
+              <Delta value={cents(totals.income - previous.income)} suffix={vsLastYear} />
+            ) : unrecorded > 0 ? (
+              `${recorded} of ${r.months.length} months recorded`
+            ) : undefined
+          }
+        />
+        <StatCard
+          label="Expenses"
+          value={money(totals.expenses)}
+          footer={previous && <Delta value={cents(totals.expenses - previous.expenses)} goodWhen="down" suffix={vsLastYear} />}
+        />
+        <StatCard
+          label="Net saved"
+          value={<span className={totals.net < 0 ? 'delta-down' : undefined}>{money(totals.net)}</span>}
+          footer={totals.net < 0 ? 'You spent more than you earned' : 'Income minus expenses'}
+        />
+        <StatCard
+          label="Savings rate"
+          value={totals.savings_rate == null ? '—' : percent(totals.savings_rate)}
+          footer={
+            previous?.savings_rate != null && totals.savings_rate != null
+              ? `${percent(previous.savings_rate)} in ${r.year - 1}`
+              : 'Net saved as a share of income'
+          }
+        />
+        <StatCard
+          label="Net worth change"
+          value={nwChange == null ? '—' : signedMoney(nwChange)}
+          footer={
+            nw && nwChange != null ? (
+              <>
+                {/* A percentage only means something from a positive start. */}
+                {nw.start > 0 && <Delta value={nwChange / nw.start} format={signedPercent} />}
+                {`${monthShort(nw.start_month)} to ${monthShort(nw.end_month)}`}
+              </>
+            ) : (
+              'Needs balances for two months'
+            )
+          }
+        />
+        <StatCard
+          label="Dividends"
+          value={money(r.dividends)}
+          footer={r.realized_gain == null ? 'No sales with a gain or loss' : `${signedMoney(r.realized_gain)} realized on sales`}
+        />
+      </SimpleGrid>
+
+      <Grid gutter="lg">
+        <Grid.Col span={12}>
+          <SectionCard title={`Income vs. expenses · ${r.year}`}>
+            <MonthChart review={r} />
+          </SectionCard>
+        </Grid.Col>
+        <Grid.Col span={{ base: 12, lg: 6 }}>
+          <SectionCard title="Net worth" fill>
+            {nw ? (
+              <NetWorth nw={nw} />
+            ) : (
+              <EmptyState message={`No balances recorded for ${r.year}. Enter them on the Balance Sheet.`} />
+            )}
+          </SectionCard>
+        </Grid.Col>
+        <Grid.Col span={{ base: 12, lg: 6 }}>
+          <SectionCard title="Dividends and sales" fill>
+            <Investments review={r} />
+          </SectionCard>
+        </Grid.Col>
+      </Grid>
+    </>
+  );
+}
+
+function MonthChart({ review: r }: { review: YearReview }) {
+  const phone = useMediaQuery('(max-width: 36em)');
+  if (!r.months.some((m) => m.recorded)) return <EmptyState message={`No income or expenses recorded in ${r.year}.`} />;
+  const data = r.months.map((m) => ({
+    month: dayjs(`${m.month}-01`).format('MMM'),
+    Income: m.income,
+    Expenses: m.expenses,
+    Net: m.net,
+  }));
+  // The same chart as the Income Statement's, sideways on phones.
+  return (
+    <BarChart
+      h={phone ? data.length * 44 + 64 : 280}
+      orientation={phone ? 'vertical' : 'horizontal'}
+      data={data}
+      dataKey="month"
+      series={[
+        { name: 'Income', color: 'var(--chart-income)' },
+        { name: 'Expenses', color: 'var(--chart-expenses)' },
+        { name: 'Net', color: 'var(--chart-net)' },
+      ]}
+      withLegend
+      legendProps={{ verticalAlign: 'top', height: 36, itemSorter: SERIES_ORDER }}
+      valueFormatter={(v) => money(v)}
+      yAxisProps={phone ? { width: 36 } : { tickFormatter: (v: number) => moneyCompact(v), width: 56 }}
+      xAxisProps={phone ? { tickFormatter: (v: number) => moneyCompact(v), tickCount: 4 } : undefined}
+      gridAxis={phone ? 'y' : 'x'}
+      strokeDasharray="0"
+      barProps={{ radius: phone ? [0, 4, 4, 0] : [4, 4, 0, 0] }}
+      barChartProps={{ barGap: 2 }}
+      maxBarWidth={phone ? 10 : 24}
+    />
+  );
+}
+
+function Note({ children }: { children: ReactNode }) {
+  return (
+    <Text size="xs" c="dimmed" mt="sm">
+      {children}
+    </Text>
+  );
+}
+
+function NetWorth({ nw }: { nw: YearNetWorth }) {
+  const rows = [
+    ...nw.groups.map((g) => ({ ...g, goodWhen: g.name === 'Liabilities' ? ('down' as const) : ('up' as const) })),
+    { name: 'Net worth', start: nw.start, end: nw.end, goodWhen: 'up' as const },
+  ];
+  const oneMonth = nw.start_month === nw.end_month;
+  const line = (g: (typeof rows)[number], Cell: typeof Table.Td | typeof Table.Th) => (
+    <Table.Tr key={g.name}>
+      <Cell>
+        {g.name}
+        {!oneMonth && (
+          <Text size="xs" c="dimmed" fw={400} className="show-xs num">
+            {money(g.start)} to {money(g.end)}
+          </Text>
+        )}
+      </Cell>
+      {!oneMonth && (
+        <Cell ta="right" className="num hide-xs">
+          {money(g.start)}
+        </Cell>
+      )}
+      <Cell ta="right" className={oneMonth ? 'num' : 'num hide-xs'}>
+        {money(g.end)}
+      </Cell>
+      {!oneMonth && (
+        <Cell>
+          <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
+            <Delta value={cents(g.end - g.start)} goodWhen={g.goodWhen} />
+          </div>
+        </Cell>
+      )}
+    </Table.Tr>
+  );
+  return (
+    <>
+      <Table.ScrollContainer minWidth={440} className="phone-fit">
+        <Table>
+          <Table.Thead>
+            <Table.Tr>
+              <Table.Th />
+              {!oneMonth && (
+                <Table.Th ta="right" className="hide-xs">
+                  {monthShort(nw.start_month)}
+                </Table.Th>
+              )}
+              <Table.Th ta="right" className={oneMonth ? undefined : 'hide-xs'}>
+                {monthShort(nw.end_month)}
+              </Table.Th>
+              {!oneMonth && <Table.Th ta="right">Change</Table.Th>}
+            </Table.Tr>
+          </Table.Thead>
+          <Table.Tbody>{rows.slice(0, -1).map((g) => line(g, Table.Td))}</Table.Tbody>
+          <Table.Tfoot>{line(rows[rows.length - 1], Table.Th)}</Table.Tfoot>
+        </Table>
+      </Table.ScrollContainer>
+      {!oneMonth && <Note>Changes include both money you added and investment growth.</Note>}
+      {nw.new_accounts.length > 0 && (
+        <Note>
+          Accounts with no balance in {monthLabel(nw.start_month)} count in full as a change: {nw.new_accounts.join(', ')}.
+        </Note>
+      )}
+      {nw.missing_accounts.length > 0 && (
+        <Note>
+          {monthLabel(nw.latest_month)} still needs balances for {nw.missing_accounts.join(', ')}. Enter them on the{' '}
+          <Anchor component={Link} to="/balance-sheet" inherit className="hit-44">
+            Balance Sheet
+          </Anchor>
+          .
+        </Note>
+      )}
+    </>
+  );
+}
+
+function Investments({ review: r }: { review: YearReview }) {
+  const withoutCost = r.investments.reduce((s, i) => s + i.sales_without_cost, 0);
+  const since = (
+    <>
+      {r.dividends_since && <Note>Dividends are counted from {dateLabel(r.dividends_since)}.</Note>}
+      {r.ledger_since && <Note>Sales are counted from your first ledger entry, {dateLabel(r.ledger_since)}.</Note>}
+    </>
+  );
+  if (r.investments.length === 0) {
+    return (
+      <>
+        <EmptyState message={`No dividends or sales recorded in ${r.year}.`} />
+        {since}
+      </>
+    );
+  }
+  return (
+    <>
+      <Table.ScrollContainer minWidth={440} className="phone-fit">
+        <Table>
+          <Table.Thead>
+            <Table.Tr>
+              <Table.Th>Holding</Table.Th>
+              <Table.Th ta="right">Dividends</Table.Th>
+              <Table.Th ta="right" className="hide-xs">
+                Sale proceeds
+              </Table.Th>
+              <Table.Th ta="right">Realized gain</Table.Th>
+            </Table.Tr>
+          </Table.Thead>
+          <Table.Tbody>
+            {r.investments.map((i) => (
+              <Table.Tr key={`${i.asset_type}-${i.ticker}`}>
+                <Table.Td>
+                  <Text size="sm" fw={600}>
+                    {i.ticker}
+                  </Text>
+                  {i.sales > 0 && (
+                    <Text size="xs" c="dimmed" className="show-xs num">
+                      Sold {money(i.sales)}
+                    </Text>
+                  )}
+                </Table.Td>
+                <Table.Td ta="right" className="num">
+                  {i.dividends ? money(i.dividends) : '—'}
+                </Table.Td>
+                <Table.Td ta="right" className="num hide-xs">
+                  {i.sales ? money(i.sales) : '—'}
+                </Table.Td>
+                <Table.Td ta="right" className="num">
+                  {signedMoney(i.realized_gain)}
+                </Table.Td>
+              </Table.Tr>
+            ))}
+          </Table.Tbody>
+          <Table.Tfoot>
+            <Table.Tr>
+              <Table.Th>Total</Table.Th>
+              <Table.Th ta="right" className="num">
+                {money(r.dividends)}
+              </Table.Th>
+              <Table.Th ta="right" className="num hide-xs">
+                {money(r.investments.reduce((s, i) => s + i.sales, 0))}
+              </Table.Th>
+              <Table.Th ta="right" className="num">
+                {signedMoney(r.realized_gain)}
+              </Table.Th>
+            </Table.Tr>
+          </Table.Tfoot>
+        </Table>
+      </Table.ScrollContainer>
+      <Note>Realized gains use each holding's average cost, so they can differ from your brokerage's tax forms.</Note>
+      {withoutCost > 0 && (
+        <Note>
+          {withoutCost} {withoutCost === 1 ? 'sale has' : 'sales have'} no gain because the holding had no cost recorded.
+        </Note>
+      )}
+      {since}
+    </>
+  );
+}
