@@ -1,5 +1,5 @@
 import { BarChart } from '@mantine/charts';
-import { Anchor, Button, Grid, SimpleGrid, Table, Text } from '@mantine/core';
+import { Anchor, Button, Grid, Group, SimpleGrid, Table, Text } from '@mantine/core';
 import { useMediaQuery } from '@mantine/hooks';
 import { notifications } from '@mantine/notifications';
 import { IconDownload } from '@tabler/icons-react';
@@ -9,11 +9,14 @@ import { useState, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 
 import { api } from '../api';
+import { AccountBalances } from '../components/AccountBalances';
 import { Delta, EmptyState, PageHeader, SectionCard, StatCard, useYearParam, YearSelect } from '../components/common';
 import { dateLabel, money, moneyCompact, monthLabel, monthShort, percent, SERIES_ORDER, signedMoney, signedPercent } from '../format';
-import type { YearNetWorth, YearReview } from '../types';
+import type { YearNetWorth, YearReview, YearReviewItem } from '../types';
 
 const cents = (n: number) => Math.round(n * 100) / 100;
+/** Change as a share of the start. Null from zero or less, where a percentage means nothing. */
+const changeRate = (start: number, end: number) => (start > 0 ? (end - start) / start : null);
 
 export default function YearInReviewPage() {
   const [year, setYear] = useYearParam();
@@ -100,8 +103,12 @@ function Review({ review: r }: { review: YearReview }) {
           footer={
             nw && nwChange != null ? (
               <>
-                {/* A percentage only means something from a positive start. */}
-                {nw.start > 0 && <Delta value={nwChange / nw.start} format={signedPercent} />}
+                <Delta value={changeRate(nw.start, nw.end)} format={signedPercent} />
+                {/* Wraps between the amounts on a narrow card, never inside one. */}
+                <div className="num">
+                  <span style={{ whiteSpace: 'nowrap' }}>{money(nw.start)}</span>{' '}
+                  <span style={{ whiteSpace: 'nowrap' }}>to {money(nw.end)}</span>
+                </div>
                 {`${monthShort(nw.start_month)} to ${monthShort(nw.end_month)}`}
               </>
             ) : (
@@ -134,6 +141,22 @@ function Review({ review: r }: { review: YearReview }) {
         <Grid.Col span={{ base: 12, lg: 6 }}>
           <SectionCard title="Dividends and sales" fill>
             <Investments review={r} />
+          </SectionCard>
+        </Grid.Col>
+        {r.accounts.length > 0 && (
+          <Grid.Col span={12}>
+            <SectionCard title={`Account balances · ${r.year}`}>
+              {/* Keyed so another year starts from its own largest accounts. */}
+              <AccountBalances key={r.year} accounts={r.accounts} />
+            </SectionCard>
+          </Grid.Col>
+        )}
+        <Grid.Col span={12}>
+          <SectionCard title="Largest unexpected items">
+            <SimpleGrid cols={{ base: 1, md: 2 }} spacing="xl">
+              <LargestItems title="Expenses" color="var(--chart-expenses)" items={r.largest_expenses} />
+              <LargestItems title="Income" color="var(--chart-income)" items={r.largest_income} />
+            </SimpleGrid>
           </SectionCard>
         </Grid.Col>
       </Grid>
@@ -190,6 +213,7 @@ function NetWorth({ nw }: { nw: YearNetWorth }) {
     { name: 'Net worth', start: nw.start, end: nw.end, goodWhen: 'up' as const },
   ];
   const oneMonth = nw.start_month === nw.end_month;
+  const rate = (g: (typeof rows)[number]) => changeRate(g.start, g.end);
   const line = (g: (typeof rows)[number], Cell: typeof Table.Td | typeof Table.Th) => (
     <Table.Tr key={g.name}>
       <Cell>
@@ -210,9 +234,14 @@ function NetWorth({ nw }: { nw: YearNetWorth }) {
       </Cell>
       {!oneMonth && (
         <Cell>
-          <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
+          <Group justify="flex-end">
             <Delta value={cents(g.end - g.start)} goodWhen={g.goodWhen} />
-          </div>
+          </Group>
+          {rate(g) != null && (
+            <Group justify="flex-end">
+              <Delta value={rate(g)} goodWhen={g.goodWhen} format={signedPercent} size="xs" />
+            </Group>
+          )}
         </Cell>
       )}
     </Table.Tr>
@@ -220,7 +249,7 @@ function NetWorth({ nw }: { nw: YearNetWorth }) {
   return (
     <>
       <Table.ScrollContainer minWidth={440} className="phone-fit">
-        <Table>
+        <Table horizontalSpacing={6}>
           <Table.Thead>
             <Table.Tr>
               <Table.Th />
@@ -255,6 +284,42 @@ function NetWorth({ nw }: { nw: YearNetWorth }) {
         </Note>
       )}
     </>
+  );
+}
+
+function LargestItems({ title, color, items }: { title: string; color: string; items: YearReviewItem[] }) {
+  return (
+    <div>
+      <Group gap={8} wrap="nowrap" mb={6}>
+        <span className="list-marker" style={{ background: color }} aria-hidden />
+        <Text className="headline" fw={700} size="md">
+          {title}
+        </Text>
+      </Group>
+      {items.length === 0 ? (
+        <Text size="sm" c="dimmed" py={6}>
+          None noted.
+        </Text>
+      ) : (
+        <Table verticalSpacing={6}>
+          <Table.Tbody>
+            {items.map((i) => (
+              <Table.Tr key={i.id}>
+                <Table.Td>
+                  <Text size="sm">{i.description}</Text>
+                  <Text size="xs" c="dimmed">
+                    {i.category} · {dayjs(i.date).format('MMMM')}
+                  </Text>
+                </Table.Td>
+                <Table.Td ta="right" className="num" fw={500} style={{ whiteSpace: 'nowrap' }}>
+                  {money(i.amount)}
+                </Table.Td>
+              </Table.Tr>
+            ))}
+          </Table.Tbody>
+        </Table>
+      )}
+    </div>
   );
 }
 

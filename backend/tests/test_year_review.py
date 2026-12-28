@@ -9,7 +9,7 @@ import pytest
 
 from app import tenancy
 from app.database import system_session
-from app.models import DividendPayment, Household, InvestmentTransaction
+from app.models import DividendPayment, Household, InvestmentTransaction, Transaction
 
 
 @pytest.fixture
@@ -81,7 +81,6 @@ def test_matches_the_income_statement_in_statement_months(client, today, categor
     add(client, category_id("Salary"), "2026-03-02", 100)
     add(client, category_id("Salary"), "2026-03-03", 4000)
     with system_session() as db:
-        from app.models import Transaction
         db.query(Transaction).filter(Transaction.amount == 4000).one().source = "statement"
         db.commit()
     assert review(client)["totals"]["income"] == 4000
@@ -118,11 +117,27 @@ def test_net_worth_from_december_to_the_last_filled_in_month(client, today):
     ]
     assert nw["new_accounts"] == ["Broker"]
     assert nw["latest_month"] == "2026-08" and nw["missing_accounts"] == ["Checking", "Loan"]
+    assert "+620.0%" in pdf_text(client)
     assert "Balances for August 2026 are still missing for Checking, Loan" in pdf_text(client)
     # An archived account without a balance doesn't hold the month back.
     client.patch(f"/api/accounts/{checking}", json={"is_archived": True})
     client.patch(f"/api/accounts/{loan}", json={"is_archived": True})
     assert review(client)["net_worth"]["end_month"] == "2026-08"
+
+
+def test_account_balances_by_month(client, today):
+    checking, loan = account(client, "Checking"), account(client, "Loan", "liability", "auto_loan")
+    closed, empty = account(client, "Closed"), account(client, "Empty")
+    balances(client, "2025-11", {checking: 1})
+    balances(client, "2025-12", {checking: 1000, closed: 70})
+    balances(client, "2026-02", {checking: 1500, loan: 9000, empty: 0})
+    r = review(client)
+    assert [(a["name"], a["kind"]) for a in r["accounts"]] == [("Loan", "liability"), ("Checking", "asset")]
+    assert r["accounts"][1]["points"] == [
+        {"month": "2025-12", "balance": 1000}, {"month": "2026-01", "balance": None},
+        {"month": "2026-02", "balance": 1500},
+    ]
+    assert review(client, 2027)["accounts"] == []
 
 
 def test_net_worth_without_last_december(client, today):
@@ -169,6 +184,31 @@ def test_dividends_and_realized_gains(client, today):
     assert r["dividends_since"] is None and r["ledger_since"] == "2026-03-01"
     text = pdf_text(client)
     assert "($15.00)" in text and "1 sale has no gain" in text and "March 1, 2026" in text
+
+
+def test_largest_unexpected_items(client, today, category_id):
+    misc, other = category_id("Miscellaneous"), category_id("Other Income")
+    for i, amount in enumerate([50, 900, 20, 300, 700, 10, 400], start=1):
+        add(client, misc, f"2026-0{i}-05", amount, is_unexpected=True, description=f"Item {i}")
+    add(client, misc, "2026-02-05", 5000)  # not unexpected
+    add(client, misc, "2025-02-05", 6000, is_unexpected=True)
+    add(client, misc, "2026-08-05", 7000, is_unexpected=True)  # next month
+    add(client, other, "2026-04-05", 250, is_unexpected=True, description="Refund")
+    r = review(client)
+    assert [i["amount"] for i in r["largest_expenses"]] == [900, 700, 400, 300, 50]
+    assert r["largest_expenses"][0]["description"] == "Item 2" and r["largest_expenses"][0]["category"] == "Miscellaneous"
+    assert [i["description"] for i in r["largest_income"]] == ["Refund"]
+    text = pdf_text(client)
+    assert "Largest unexpected expenses" in text and "Item 2 Miscellaneous February $900.00" in text
+
+    # An imported item counts in a statement month, and not once the month uses manual entries. Manual ones always do.
+    with system_session() as db:
+        db.query(Transaction).filter(Transaction.description == "Item 2").one().source = "statement"
+        db.commit()
+    add(client, misc, "2026-02-06", 800, is_unexpected=True)
+    assert [i["amount"] for i in review(client)["largest_expenses"]][:3] == [900, 800, 700]
+    client.put("/api/income-statement/totals-from", json={"month": "2026-02", "totals_from": "manual"})
+    assert [i["amount"] for i in review(client)["largest_expenses"]][:3] == [800, 700, 400]
 
 
 def test_only_the_households_own_figures(client, today, category_id, people):
