@@ -404,6 +404,16 @@ class MonthSetting(Base):
     notes: Mapped[str | None] = mapped_column(Text)
 
 
+class YearNote(Base):
+    """Free-form notes the household keeps about a year, on the Year in Review. Clearing them deletes the row."""
+
+    __tablename__ = "year_notes"
+
+    household_id: Mapped[int] = mapped_column(ForeignKey("households.id", ondelete="CASCADE"), primary_key=True)
+    year: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=False)
+    notes: Mapped[str] = mapped_column(Text)
+
+
 class Holding(Base):
     __tablename__ = "holdings"
 

@@ -52,6 +52,7 @@ from app.models import (
     StatementImport,
     Transaction,
     User,
+    YearNote,
 )
 from app.schemas import (
     AccountIn,
@@ -133,6 +134,11 @@ class XMonthSetting(BaseModel):
     notes: str | None = None
 
 
+class XYearNote(BaseModel):
+    year: int = Field(ge=1900, le=2200)
+    notes: str = Field(min_length=1)
+
+
 class XInvestmentTransaction(BaseModel):
     date: date
     kind: InvestmentTxnKind
@@ -177,6 +183,7 @@ class XHousehold(BaseModel):
     transactions: list[XTransaction] = []
     import_rules: list[XImportRule] = []
     month_settings: list[XMonthSetting] = []
+    year_notes: list[XYearNote] = []
     holdings: list[XHolding] = []
     investment_transactions: list[XInvestmentTransaction] = []
     # Without it (older files), dividends count from the day of the import.
@@ -289,6 +296,10 @@ def export_household(db: Session, household: Household) -> XHousehold:
             XMonthSetting.model_validate(m, from_attributes=True)
             for m in db.scalars(select(MonthSetting).where(MonthSetting.household_id == hid).order_by(MonthSetting.month))
         ],
+        year_notes=[
+            XYearNote.model_validate(n, from_attributes=True)
+            for n in db.scalars(select(YearNote).where(YearNote.household_id == hid).order_by(YearNote.year))
+        ],
         holdings=[XHolding.model_validate(h, from_attributes=True) for h in rows(Holding)],
         investment_transactions=[
             XInvestmentTransaction.model_validate(t, from_attributes=True)
@@ -349,7 +360,7 @@ def _ref(mapping: dict[int, int], old: int | None, what: str) -> int | None:
 def household_is_empty(db: Session, household_id: int) -> bool:
     scoped = [
         Account, BudgetItem, Transaction, StatementImport, ImportRule, MonthSetting, Holding, InvestmentTransaction,
-        DividendPayment, CreditCard,
+        DividendPayment, CreditCard, YearNote,
     ]
     return not any(
         db.scalar(select(exists().where(model.household_id == household_id))) for model in scoped
@@ -441,6 +452,8 @@ def import_household(db: Session, household: Household, data: XHousehold) -> Non
         )
     for m in data.month_settings:
         db.add(MonthSetting(household_id=hid, month=m.month.replace(day=1), totals_from=m.totals_from, notes=m.notes))
+    for n in data.year_notes:
+        db.add(YearNote(household_id=hid, year=n.year, notes=n.notes))
     for h in data.holdings:
         holding = Holding(
             household_id=hid, account_id=_ref(accounts, h.account_id, "account"), **h.model_dump(exclude={"account_id", "created_at"})

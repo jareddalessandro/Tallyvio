@@ -3,13 +3,14 @@ import { Anchor, Button, Grid, Group, SimpleGrid, Table, Text } from '@mantine/c
 import { useMediaQuery } from '@mantine/hooks';
 import { notifications } from '@mantine/notifications';
 import { IconDownload } from '@tabler/icons-react';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import dayjs from 'dayjs';
-import { useState, type ReactNode } from 'react';
+import { useRef, useState, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 
 import { api } from '../api';
 import { AccountBalances } from '../components/AccountBalances';
+import { AutosaveNotes, NotesCard } from '../components/Notes';
 import { Delta, EmptyState, PageHeader, SectionCard, StatCard, useYearParam, YearSelect } from '../components/common';
 import { dateLabel, money, moneyCompact, monthLabel, monthShort, percent, SERIES_ORDER, signedMoney, signedPercent } from '../format';
 import type { YearNetWorth, YearReview, YearReviewItem } from '../types';
@@ -21,11 +22,17 @@ const changeRate = (start: number, end: number) => (start > 0 ? (end - start) / 
 export default function YearInReviewPage() {
   const [year, setYear] = useYearParam();
   const [downloading, setDownloading] = useState(false);
-  const { data } = useQuery({ queryKey: ['year-review', year], queryFn: () => api.yearReview(year) });
+  const queryClient = useQueryClient();
+  const { data, isPlaceholderData } = useQuery({ queryKey: ['year-review', year], queryFn: () => api.yearReview(year) });
+
+  // The PDF has the notes in it, so a download waits for the save that clicking the button set off.
+  const saving = useRef<Promise<unknown>>(undefined);
+  const saveNotes = (notes: string) => (saving.current = api.setYearNotes(year, notes));
 
   const downloadPdf = async () => {
     setDownloading(true);
     try {
+      await saving.current?.catch(() => {}); // a failed save has its own message
       await api.downloadYearReview(year);
     } catch (e) {
       notifications.show({ title: "Couldn't download the PDF", message: (e as Error).message, color: 'red' });
@@ -52,12 +59,34 @@ export default function YearInReviewPage() {
           </>
         }
       />
-      {data && <Review review={data} />}
+      {data && (
+        <Review
+          review={data}
+          notes={
+            // The box takes its text when it mounts, so wait for this year's, not the last one shown.
+            isPlaceholderData ? (
+              <NotesCard name={String(year)} period="year" />
+            ) : (
+              <AutosaveNotes
+                key={year}
+                name={String(year)}
+                period="year"
+                saved={data.notes}
+                save={saveNotes}
+                cache={(notes) =>
+                  queryClient.setQueryData<YearReview>(['year-review', year], (old) => (old ? { ...old, notes } : old))
+                }
+                refetch={() => queryClient.invalidateQueries({ queryKey: ['year-review', year] })}
+              />
+            )
+          }
+        />
+      )}
     </>
   );
 }
 
-function Review({ review: r }: { review: YearReview }) {
+function Review({ review: r, notes }: { review: YearReview; notes: ReactNode }) {
   const { totals, previous, net_worth: nw } = r;
   const recorded = r.months.filter((m) => m.recorded).length;
   const unrecorded = r.months.length - recorded;
@@ -124,6 +153,7 @@ function Review({ review: r }: { review: YearReview }) {
       </SimpleGrid>
 
       <Grid gutter="lg">
+        <Grid.Col span={12}>{notes}</Grid.Col>
         <Grid.Col span={12}>
           <SectionCard title={`Income vs. expenses · ${r.year}`}>
             <MonthChart review={r} />

@@ -285,6 +285,7 @@ export interface YearReview {
   /** The year before, when both years have all twelve months recorded. */
   previous: YearTotals | null;
   months: { month: string; income: number; expenses: number; net: number; recorded: boolean }[];
+  notes: string | null;
   net_worth: YearNetWorth | null;
   /** Accounts with a balance in the year, largest first. */
   accounts: YearAccount[];
@@ -298,7 +299,7 @@ export interface YearReview {
     realized_gain: number | null;
     sales_without_cost: number;
   }[];
-  /** The five largest unexpected items of each kind, largest first. */
+  /** The ten largest unexpected items of each kind, largest first. */
   largest_expenses: YearReviewItem[];
   largest_income: YearReviewItem[];
   /** Set when dividends or the ledger only started being tracked after January 1. */

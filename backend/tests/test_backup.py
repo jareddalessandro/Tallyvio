@@ -43,6 +43,7 @@ def build_everything(client, category_id) -> int:
     cash = client.post("/api/holdings", json={"asset_type": "cash", "quantity": 2500, "account_id": brokerage})
     client.post(f"/api/holdings/{cash.json()['id']}/trade", json={"side": "sell", "quantity": 100, "date": "2026-08-03"})
     client.put("/api/income-statement/notes", json={"month": "2026-08", "notes": "Back to school"})
+    client.put("/api/year-review/notes", json={"year": 2026, "notes": "Moved house"})
     client.put("/api/income-statement/totals-from", json={"month": "2026-08", "totals_from": "manual"})
     client.post("/api/credit-cards", json={
         "name": "Sapphire", "payment_url": "chase.com", "annual_fee": 95, "annual_fee_month": 3,
@@ -70,6 +71,7 @@ def build_everything(client, category_id) -> int:
 def snapshot(client, cid: int) -> dict:
     return strip_ids({
         "income_statement": client.get("/api/income-statement", params=MONTH).json(),
+        "year_review": client.get("/api/year-review", params={"year": 2026}).json(),
         "transactions": client.get("/api/transactions", params=MONTH).json(),
         "statements": client.get("/api/statements", params=MONTH).json(),
         "balance_sheet": client.get("/api/balance-sheet", params=MONTH).json(),
