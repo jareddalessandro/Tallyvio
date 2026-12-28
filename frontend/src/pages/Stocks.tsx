@@ -332,7 +332,7 @@ export default function StocksPage() {
           }
         />
         <StatCard
-          label="YTD performance"
+          label="Current holdings YTD"
           value={
             ytd.change == null ? (
               '—'
@@ -484,7 +484,7 @@ export default function StocksPage() {
           <Grid gutter="lg">
             <Grid.Col span={{ base: 12, lg: 8 }}>
               <SectionCard
-                title="Portfolio value"
+                title="Current holdings over time"
                 actions={
                   <SegmentedControl
                     size="xs"
@@ -524,7 +524,8 @@ export default function StocksPage() {
                       strokeDasharray="0"
                     />
                     <Text size="xs" c="dimmed" mt="xs">
-                      Shows what your current holdings would have been worth on each day.
+                      What the shares and cash you hold today would have been worth on each day. It doesn&apos;t show when
+                      you added or withdrew money, so past values can differ from your actual balances.
                     </Text>
                   </>
                 )}
