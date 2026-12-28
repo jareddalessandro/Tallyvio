@@ -13,6 +13,8 @@ from app.models import (
     Account,
     AccountKind,
     BalanceSnapshot,
+    Category,
+    CategoryKind,
     DividendPayment,
     DividendStatus,
     InvestmentTransaction,
@@ -20,8 +22,18 @@ from app.models import (
     Transaction,
 )
 from app.months import add_months, format_month
-from app.routers.transactions import monthly_totals
-from app.schemas import YearNetWorth, YearNetWorthGroup, YearReview, YearReviewMonth, YearReviewTicker, YearTotals
+from app.routers.transactions import STATEMENT, month_sources, monthly_totals
+from app.schemas import (
+    YearAccount,
+    YearAccountPoint,
+    YearNetWorth,
+    YearNetWorthGroup,
+    YearReview,
+    YearReviewItem,
+    YearReviewMonth,
+    YearReviewTicker,
+    YearTotals,
+)
 from app.services import year_review as document
 from app.tenancy import HouseholdCtx, HouseholdDep
 
@@ -29,6 +41,7 @@ router = APIRouter(prefix="/api/year-review", tags=["year in review"])
 
 YEAR = Query(ge=1900, le=2200)
 ZERO = Decimal(0)
+LARGEST = 5
 
 # The same groups as the Balance Sheet (CASH_SUBTYPES and INVESTMENT_SUBTYPES in BalanceSheet.tsx).
 GROUPS = {
@@ -70,7 +83,80 @@ def _months(ctx: HouseholdCtx, year: int) -> list[YearReviewMonth]:
     return months
 
 
-def _net_worth(ctx: HouseholdCtx, year: int) -> YearNetWorth | None:
+def _largest_unexpected(ctx: HouseholdCtx, year: int) -> dict[CategoryKind, list[YearReviewItem]]:
+    """The year's biggest unexpected items through the current month: the ones the Income Statement's
+    unexpected totals count (manual ones always, imported ones unless the month uses manual entries)."""
+    start, end = date(year, 1, 1), min(date(year + 1, 1, 1), add_months(ctx.current_month(), 1))
+    largest: dict[CategoryKind, list[YearReviewItem]] = {CategoryKind.income: [], CategoryKind.expense: []}
+    if end <= start:
+        return largest
+    sources = month_sources(ctx.db, ctx.household_id, start, end)
+    for t in ctx.db.scalars(
+        select(Transaction)
+        .join(Category, Category.id == Transaction.category_id)
+        .where(
+            Transaction.household_id == ctx.household_id, Transaction.is_unexpected.is_(True),
+            Transaction.date >= start, Transaction.date < end,
+        )
+        .order_by(Transaction.amount.desc(), Transaction.date, Transaction.id)
+    ).unique():
+        items = largest[t.category.kind]
+        if t.source == STATEMENT and sources.get(t.date.replace(day=1), ("manual", False))[0] != STATEMENT:
+            continue
+        if len(items) < LARGEST:
+            items.append(YearReviewItem(
+                id=t.id, date=t.date, description=t.description, category=t.category.name, amount=t.amount,
+            ))
+    return largest
+
+
+def _balances(ctx: HouseholdCtx, year: int) -> tuple[dict[int, Account], dict[date, dict[int, Decimal]]]:
+    """The accounts with balances from the December before the year through its end (or the current month),
+    and those balances: month -> account id -> balance."""
+    rows = ctx.db.execute(
+        select(BalanceSnapshot.month, BalanceSnapshot.balance, Account)
+        .join(Account, Account.id == BalanceSnapshot.account_id)
+        .where(
+            Account.household_id == ctx.household_id,
+            BalanceSnapshot.month >= date(year - 1, 12, 1),
+            BalanceSnapshot.month <= min(date(year, 12, 1), ctx.current_month()),
+        )
+    ).all()
+    by_month: dict[date, dict[int, Decimal]] = defaultdict(dict)
+    for month, balance, account in rows:
+        by_month[month][account.id] = balance
+    return {a.id: a for _, _, a in rows}, by_month
+
+
+def _account_lines(
+    accounts: dict[int, Account], by_month: dict[date, dict[int, Decimal]], year: int
+) -> list[YearAccount]:
+    """Each account's balance per month, from the first recorded month (the December before, at the
+    earliest) through the last. Accounts with nothing but zeros, or nothing in the year itself, are left out."""
+    if not by_month:
+        return []
+    months = [min(by_month)]
+    while months[-1] < max(by_month):
+        months.append(add_months(months[-1], 1))
+    latest: dict[int, Decimal] = {}
+    active: set[int] = set()
+    for month in months:
+        for account_id, balance in by_month.get(month, {}).items():
+            latest[account_id] = balance
+            if month.year == year and balance:
+                active.add(account_id)
+    return [
+        YearAccount(
+            id=i, name=accounts[i].name, kind=accounts[i].kind,
+            points=[YearAccountPoint(month=format_month(m), balance=by_month.get(m, {}).get(i)) for m in months],
+        )
+        for i in sorted(active, key=lambda i: (-latest[i], accounts[i].name))
+    ]
+
+
+def _net_worth(
+    accounts: dict[int, Account], by_month: dict[date, dict[int, Decimal]], year: int
+) -> YearNetWorth | None:
     """From the December before to the year's last month with its balances filled in.
 
     Without that December, it starts at the year's first month with an asset balance. A month still being
@@ -78,19 +164,6 @@ def _net_worth(ctx: HouseholdCtx, year: int) -> YearNetWorth | None:
     missing balances would read as money lost.
     """
     december = date(year - 1, 12, 1)
-    rows = ctx.db.execute(
-        select(BalanceSnapshot.month, BalanceSnapshot.balance, Account)
-        .join(Account, Account.id == BalanceSnapshot.account_id)
-        .where(
-            Account.household_id == ctx.household_id,
-            BalanceSnapshot.month >= december,
-            BalanceSnapshot.month <= min(date(year, 12, 1), ctx.current_month()),
-        )
-    ).all()
-    accounts = {a.id: a for _, _, a in rows}
-    by_month: dict[date, dict[int, Decimal]] = defaultdict(dict)
-    for month, balance, account in rows:
-        by_month[month][account.id] = balance
     with_assets = sorted(
         m for m, balances in by_month.items() if any(accounts[i].kind == AccountKind.asset for i in balances)
     )
@@ -176,6 +249,8 @@ def build(ctx: HouseholdCtx, year: int) -> YearReview:
     months = _months(ctx, year)
     # Last year is only a fair comparison when both years have all twelve months.
     before = _months(ctx, year - 1) if complete and all(m.recorded for m in months) else []
+    accounts, balances = _balances(ctx, year)
+    unexpected = _largest_unexpected(ctx, year)
     investments = _investments(ctx, start, min(today, year_end))
     first_entry = ctx.db.scalar(
         select(func.min(InvestmentTransaction.date)).where(InvestmentTransaction.household_id == ctx.household_id)
@@ -189,10 +264,13 @@ def build(ctx: HouseholdCtx, year: int) -> YearReview:
         totals=_totals(months),
         previous=_totals(before) if before and all(m.recorded for m in before) else None,
         months=months,
-        net_worth=_net_worth(ctx, year),
+        net_worth=_net_worth(accounts, balances, year),
+        accounts=_account_lines(accounts, balances, year),
         dividends=sum((t.dividends for t in investments), ZERO),
         realized_gain=sum(gains, ZERO) if gains else None,
         investments=investments,
+        largest_expenses=unexpected[CategoryKind.expense],
+        largest_income=unexpected[CategoryKind.income],
         # Set when tracking began partway through (or after) the year, so the page can say what's missing.
         dividends_since=ctx.household.dividends_since if ctx.household.dividends_since > start else None,
         ledger_since=first_entry if first_entry and first_entry > start else None,

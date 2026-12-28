@@ -69,11 +69,15 @@ def render_pdf(review: YearReview, household: str, generated: date) -> bytes:
     nw = review.net_worth
     if nw:
         one_month = nw.start_month == nw.end_month  # nothing to compare yet
-        rows = [["", month_name(nw.start_month, True), month_name(nw.end_month, True), "Change"]] + [
-            [g.name, money(g.start), money(g.end), money(g.end - g.start)] for g in nw.groups
-        ]
-        rows.append(["Net worth", money(nw.start), money(nw.end), money(nw.end - nw.start)])
-        widths = [width * 0.28] + [width * 0.24] * 3
+
+        def line(name: str, start: Decimal, end: Decimal) -> list[str]:
+            # A percentage only means something from a positive start.
+            change = f"{(end - start) / start * 100:+.1f}%" if start > 0 else "–"
+            return [name, money(start), money(end), money(end - start), change]
+
+        rows = [["", month_name(nw.start_month, True), month_name(nw.end_month, True), "Change", "% change"]]
+        rows += [line(g.name, g.start, g.end) for g in nw.groups] + [line("Net worth", nw.start, nw.end)]
+        widths = [width * 0.24] + [width * 0.21] * 3 + [width * 0.13]
         notes = ["Net worth is assets minus liabilities, from month-end balances."]
         if one_month:
             rows, widths = [[r[0], r[2]] for r in rows], [width * 0.7, width * 0.3]
@@ -86,6 +90,15 @@ def render_pdf(review: YearReview, household: str, generated: date) -> bytes:
             notes.append(f"Balances for {month_name(nw.latest_month, True)} are still missing for "
                          f"{', '.join(nw.missing_accounts)}.")
         section("Net worth", k.table(rows, widths, grand=[len(rows) - 1]), notes)
+
+    # Largest unexpected items
+    for title, items in (("Largest unexpected expenses", review.largest_expenses),
+                         ("Largest unexpected income", review.largest_income)):
+        if items:
+            rows = [["Item", "Category", "Month", "Amount"]] + [
+                [k.p(i.description), k.p(i.category, k.cell_right), f"{i.date:%B}", money(i.amount)] for i in items
+            ]
+            section(title, k.table(rows, [width * 0.4, width * 0.26, width * 0.16, width * 0.18]), [])
 
     # Dividends and sales
     if review.investments:

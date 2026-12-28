@@ -259,6 +259,23 @@ export interface YearNetWorth {
   missing_accounts: string[];
 }
 
+export interface YearAccount {
+  id: number;
+  name: string;
+  /** A liability's balances are positive amounts owed. */
+  kind: AccountKind;
+  /** The same months for every account; null when nothing was entered. */
+  points: { month: string; balance: number | null }[];
+}
+
+export interface YearReviewItem {
+  id: number;
+  date: string;
+  description: string;
+  category: string;
+  amount: number;
+}
+
 export interface YearReview {
   year: number;
   years: number[];
@@ -269,6 +286,8 @@ export interface YearReview {
   previous: YearTotals | null;
   months: { month: string; income: number; expenses: number; net: number; recorded: boolean }[];
   net_worth: YearNetWorth | null;
+  /** Accounts with a balance in the year, largest first. */
+  accounts: YearAccount[];
   dividends: number;
   realized_gain: number | null;
   investments: {
@@ -279,6 +298,9 @@ export interface YearReview {
     realized_gain: number | null;
     sales_without_cost: number;
   }[];
+  /** The five largest unexpected items of each kind, largest first. */
+  largest_expenses: YearReviewItem[];
+  largest_income: YearReviewItem[];
   /** Set when dividends or the ledger only started being tracked after January 1. */
   dividends_since: string | null;
   ledger_since: string | null;

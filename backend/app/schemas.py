@@ -409,6 +409,26 @@ class YearReviewTicker(BaseModel):
     sales_without_cost: int
 
 
+class YearAccountPoint(BaseModel):
+    month: str
+    balance: Num | None  # null when nothing was entered
+
+
+class YearAccount(BaseModel):
+    id: int
+    name: str
+    kind: AccountKind  # a liability's balances are positive amounts owed
+    points: list[YearAccountPoint]
+
+
+class YearReviewItem(BaseModel):
+    id: int
+    date: date
+    description: str
+    category: str
+    amount: Num
+
+
 class YearReview(BaseModel):
     year: int
     years: list[int]  # with anything recorded, newest first
@@ -418,9 +438,13 @@ class YearReview(BaseModel):
     previous: YearTotals | None  # the year before, when both years have all twelve months
     months: list[YearReviewMonth]
     net_worth: YearNetWorth | None
+    accounts: list[YearAccount]  # with any balance in the year, largest latest balance first
     dividends: Num
     realized_gain: Num | None
     investments: list[YearReviewTicker]
+    # The largest unexpected items, largest first.
+    largest_expenses: list[YearReviewItem]
+    largest_income: list[YearReviewItem]
     dividends_since: date | None  # set when it's after January 1
     ledger_since: date | None
 
