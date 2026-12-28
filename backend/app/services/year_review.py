@@ -122,4 +122,8 @@ def render_pdf(review: YearReview, household: str, generated: date) -> bytes:
             notes.append(f"Sales are counted from the first ledger entry, {long_date(review.ledger_since)}.")
         section("Dividends and sales", k.table(rows, [width * 0.28] + [width * 0.24] * 3, grand=[len(rows) - 1]), notes)
 
+    if review.notes:
+        story.append(Paragraph("Notes", k.heading))
+        story += [k.p(line) if line.strip() else Spacer(1, 6) for line in review.notes.splitlines()]
+
     return k.build(story, f"{household} · {review.year} year in review", f"{household} {review.year} year in review")

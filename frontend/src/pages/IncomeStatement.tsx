@@ -10,7 +10,6 @@ import {
   Modal,
   NumberInput,
   Pagination,
-  Paper,
   Progress,
   SegmentedControl,
   Select,
@@ -26,7 +25,6 @@ import {
 import { DateInput } from '@mantine/dates';
 import { useForm } from '@mantine/form';
 import { useMediaQuery } from '@mantine/hooks';
-import { notifications } from '@mantine/notifications';
 import {
   IconAlertTriangle,
   IconFileInvoice,
@@ -37,7 +35,7 @@ import {
   IconSearch,
   IconTrash,
 } from '@tabler/icons-react';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import dayjs from 'dayjs';
 import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
@@ -46,6 +44,7 @@ import { CategoryBadge, CategoryDot } from '../components/CategoryColor';
 import { api } from '../api';
 import CategorySelect from '../components/CategorySelect';
 import StatementImportModal from '../components/StatementImport';
+import { AutosaveNotes, NotesCard } from '../components/Notes';
 import {
   confirmDelete,
   Delta,
@@ -163,6 +162,7 @@ function matchesSearch(t: Transaction, term: string) {
 }
 
 export default function IncomeStatementPage() {
+  const queryClient = useQueryClient();
   const [month, setMonth] = useState(thisMonth);
   // The year chart's year: the current one until you pick another or open a month from a different year.
   const [chartYear, setChartYear] = useState(thisYear);
@@ -342,9 +342,19 @@ export default function IncomeStatementPage() {
         <Grid.Col span={{ base: 12, lg: 4 }}>
           {/* The editor takes its text when it mounts, so wait for this month's notes, not the last month's. */}
           {statement && !statementLoading ? (
-            <MonthNotes key={month} month={month} saved={statement.notes} />
+            <AutosaveNotes
+              key={month}
+              name={monthLabel(month)}
+              period="month"
+              saved={statement.notes}
+              save={(notes) => api.setMonthNotes(month, notes)}
+              cache={(notes) =>
+                queryClient.setQueryData<IncomeStatement>(['income-statement', month], (old) => (old ? { ...old, notes } : old))
+              }
+              refetch={() => queryClient.invalidateQueries({ queryKey: ['income-statement', month] })}
+            />
           ) : (
-            <MonthNotesCard month={month} />
+            <NotesCard name={monthLabel(month)} period="month" />
           )}
         </Grid.Col>
       </Grid>
@@ -1101,118 +1111,6 @@ function UnexpectedList({
         </Group>
       )}
     </div>
-  );
-}
-
-const NOTES_SAVE_DELAY = 800;
-
-/**
- * Free-form notes about the month. Saves on its own a moment after typing stops, on blur, and when
- * leaving the month, so there's no Save button to forget.
- */
-function MonthNotes({ month, saved }: { month: string; saved: string | null }) {
-  const queryClient = useQueryClient();
-  const [text, setText] = useState(saved ?? '');
-  const [status, setStatus] = useState<'idle' | 'saving' | 'saved'>('idle');
-  // What the server has; null after a failed save, so the next change or blur retries.
-  const lastSaved = useRef<string | null>(saved ?? '');
-  const latest = useRef(text);
-  latest.current = text;
-
-  const cache = (notes: string) =>
-    queryClient.setQueryData<IncomeStatement>(['income-statement', month], (old) =>
-      old ? { ...old, notes: notes.trim() || null } : old,
-    );
-  const save = useMutation({
-    mutationFn: (notes: string) => api.setMonthNotes(month, notes),
-    onSuccess: (_, notes) => {
-      cache(notes);
-      setStatus('saved');
-    },
-    onError: (error: Error) => {
-      lastSaved.current = null;
-      setStatus('idle');
-      notifications.show({ title: "Couldn't save notes", message: error.message, color: 'red' });
-    },
-  });
-  const flush = () => {
-    if (latest.current === lastSaved.current) return;
-    lastSaved.current = latest.current;
-    save.mutate(latest.current);
-  };
-
-  useEffect(() => {
-    if (text === lastSaved.current) return;
-    setStatus('saving');
-    const timer = setTimeout(flush, NOTES_SAVE_DELAY);
-    return () => clearTimeout(timer);
-  }, [text]);
-
-  // Switching months unmounts this; save anything typed in the last moment. The cache is updated too,
-  // or coming back to this month (before it's refetched) would show the notes from before that edit.
-  useEffect(
-    () => () => {
-      if (latest.current === lastSaved.current) return;
-      cache(latest.current);
-      api.setMonthNotes(month, latest.current).catch((error: Error) => {
-        queryClient.invalidateQueries({ queryKey: ['income-statement', month] });
-        notifications.show({ title: "Couldn't save notes", message: error.message, color: 'red' });
-      });
-    },
-    [month],
-  );
-
-  return (
-    <MonthNotesCard
-      month={month}
-      status={status}
-      value={text}
-      onChange={(value) => setText(value)}
-      onBlur={flush}
-    />
-  );
-}
-
-/** The notes card itself; without `value` it's the read-only stand-in shown while the month loads. */
-function MonthNotesCard({
-  month,
-  status = 'idle',
-  value,
-  onChange,
-  onBlur,
-}: {
-  month: string;
-  status?: 'idle' | 'saving' | 'saved';
-  value?: string;
-  onChange?: (value: string) => void;
-  onBlur?: () => void;
-}) {
-  const loading = value === undefined;
-  const canEdit = useCanEdit();
-  // Sized like the summary cards beside it: a label row, then a box that grows as notes get longer.
-  return (
-    <Paper p={{ base: '0.75rem', sm: '0.9rem' }} h="100%">
-      <Group justify="space-between" gap="xs" wrap="nowrap">
-        <Text className="label-sm">Notes</Text>
-        <Text size="xs" c="dimmed" aria-live="polite">
-          {status === 'saving' ? 'Saving…' : status === 'saved' ? 'Saved' : ''}
-        </Text>
-      </Group>
-      <Textarea
-        mt={6}
-        size="sm"
-        aria-label={`Notes for ${monthLabel(month)}`}
-        placeholder={loading ? 'Loading…' : canEdit ? 'Anything to remember about this month…' : 'No notes for this month.'}
-        readOnly={!canEdit}
-        autosize
-        minRows={3}
-        maxRows={8}
-        disabled={loading}
-        value={value ?? ''}
-        onChange={(e) => onChange?.(e.currentTarget.value)}
-        onBlur={onBlur}
-      />
-    </Paper>
   );
 }
 

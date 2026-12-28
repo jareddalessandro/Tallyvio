@@ -20,6 +20,7 @@ from app.models import (
     InvestmentTransaction,
     InvestmentTxnKind,
     Transaction,
+    YearNote,
 )
 from app.months import add_months, format_month
 from app.routers.transactions import STATEMENT, month_sources, monthly_totals
@@ -28,6 +29,7 @@ from app.schemas import (
     YearAccountPoint,
     YearNetWorth,
     YearNetWorthGroup,
+    YearNotesIn,
     YearReview,
     YearReviewItem,
     YearReviewMonth,
@@ -41,7 +43,7 @@ router = APIRouter(prefix="/api/year-review", tags=["year in review"])
 
 YEAR = Query(ge=1900, le=2200)
 ZERO = Decimal(0)
-LARGEST = 5
+LARGEST = 10
 
 # The same groups as the Balance Sheet (CASH_SUBTYPES and INVESTMENT_SUBTYPES in BalanceSheet.tsx).
 GROUPS = {
@@ -249,6 +251,7 @@ def build(ctx: HouseholdCtx, year: int) -> YearReview:
     months = _months(ctx, year)
     # Last year is only a fair comparison when both years have all twelve months.
     before = _months(ctx, year - 1) if complete and all(m.recorded for m in months) else []
+    note = ctx.db.get(YearNote, (ctx.household_id, year))
     accounts, balances = _balances(ctx, year)
     unexpected = _largest_unexpected(ctx, year)
     investments = _investments(ctx, start, min(today, year_end))
@@ -264,6 +267,7 @@ def build(ctx: HouseholdCtx, year: int) -> YearReview:
         totals=_totals(months),
         previous=_totals(before) if before and all(m.recorded for m in before) else None,
         months=months,
+        notes=note.notes if note else None,
         net_worth=_net_worth(accounts, balances, year),
         accounts=_account_lines(accounts, balances, year),
         dividends=sum((t.dividends for t in investments), ZERO),
@@ -291,3 +295,17 @@ def year_review_pdf(ctx: HouseholdDep, year: int = YEAR):
         media_type="application/pdf",
         headers={"Content-Disposition": f"attachment; filename=\"{name}\"; filename*=UTF-8''{quote(name)}"},
     )
+
+
+@router.put("/notes", status_code=204)
+def set_year_notes(body: YearNotesIn, ctx: HouseholdDep):
+    db = ctx.db
+    notes = (body.notes or "").strip()
+    note = db.get(YearNote, (ctx.household_id, body.year))
+    if notes and note is None:
+        db.add(YearNote(household_id=ctx.household_id, year=body.year, notes=notes))
+    elif notes:
+        note.notes = notes
+    elif note is not None:
+        db.delete(note)
+    db.commit()

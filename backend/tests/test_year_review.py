@@ -195,7 +195,7 @@ def test_largest_unexpected_items(client, today, category_id):
     add(client, misc, "2026-08-05", 7000, is_unexpected=True)  # next month
     add(client, other, "2026-04-05", 250, is_unexpected=True, description="Refund")
     r = review(client)
-    assert [i["amount"] for i in r["largest_expenses"]] == [900, 700, 400, 300, 50]
+    assert [i["amount"] for i in r["largest_expenses"]] == [900, 700, 400, 300, 50, 20, 10]
     assert r["largest_expenses"][0]["description"] == "Item 2" and r["largest_expenses"][0]["category"] == "Miscellaneous"
     assert [i["description"] for i in r["largest_income"]] == ["Refund"]
     text = pdf_text(client)
@@ -209,6 +209,39 @@ def test_largest_unexpected_items(client, today, category_id):
     assert [i["amount"] for i in review(client)["largest_expenses"]][:3] == [900, 800, 700]
     client.put("/api/income-statement/totals-from", json={"month": "2026-02", "totals_from": "manual"})
     assert [i["amount"] for i in review(client)["largest_expenses"]][:3] == [800, 700, 400]
+
+
+def test_only_the_ten_largest(client, today, category_id):
+    for amount in range(1, 13):
+        add(client, category_id("Miscellaneous"), "2026-01-05", amount, is_unexpected=True)
+    assert [i["amount"] for i in review(client)["largest_expenses"]] == list(range(12, 2, -1))
+
+
+def test_year_notes(client, today, people):
+    def save(notes, year=2026, **kwargs):
+        return client.put("/api/year-review/notes", json={"year": year, "notes": notes}, **kwargs).status_code
+
+    assert review(client)["notes"] is None
+    assert save("  Paid off <the> car & more\n\nNew job  ") == 204
+    assert review(client)["notes"] == "Paid off <the> car & more\n\nNew job"
+    assert review(client, 2025)["notes"] is None
+    text = pdf_text(client)
+    assert "Notes\nPaid off <the> car & more\nNew job" in text
+    assert save("Updated") == 204 and review(client)["notes"] == "Updated"
+    assert save("x" * 20001) == 422 and save("x", year=1) == 422
+
+    # Each household has its own, and a viewer can read but not write them.
+    other, mine = people.add("other@example.com"), people.local["household_id"]
+    people.share_household(mine, other, "viewer")
+    people.act_as(other)
+    shared = {"X-Household-Id": str(mine)}
+    assert review(client)["notes"] is None and save("Theirs") == 204
+    assert client.get("/api/year-review?year=2026", headers=shared).json()["notes"] == "Updated"
+    assert save("Changed", headers=shared) == 403
+    people.act_as(None)
+    assert review(client)["notes"] == "Updated"
+
+    assert save("   ") == 204 and review(client)["notes"] is None and "Notes" not in pdf_text(client)
 
 
 def test_only_the_households_own_figures(client, today, category_id, people):

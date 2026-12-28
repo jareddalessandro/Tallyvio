@@ -263,7 +263,8 @@ function HouseholdSwitcher({ households, current }: { households: Me['households
         const id = Number(value);
         // Your own household is the backend's default, so it needs no header.
         setHouseholdId(households[0]?.role === 'owner' && households[0].id === id ? null : id);
-        queryClient.invalidateQueries();
+        // Dropped, not just refetched: a box that saves on its own (notes) must never keep the last household's text.
+        queryClient.resetQueries({ predicate: (q) => !['me', 'site'].includes(q.queryKey[0] as string) });
       }}
     />
   );

@@ -194,6 +194,7 @@ export const api = {
   incomeStatement: (month: string) => get<IncomeStatement>(`/income-statement${qs({ month })}`),
   incomeTrend: (months = 12) => get<IncomeTrendPoint[]>(`/income-statement/trend${qs({ months })}`),
   yearReview: (year: number) => get<YearReview>(`/year-review${qs({ year })}`),
+  setYearNotes: (year: number, notes: string) => request<void>('PUT', '/year-review/notes', { year, notes }),
   downloadYearReview: (year: number) => download(`/year-review/pdf${qs({ year })}`),
   setMonthNotes: (month: string, notes: string) => request<void>('PUT', '/income-statement/notes', { month, notes }),
   setTotalsFrom: (month: string, totals_from: TotalsFrom) =>

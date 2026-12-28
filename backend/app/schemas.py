@@ -367,6 +367,11 @@ class IncomeTrendPoint(BaseModel):
 
 # ---------- Year in review ----------
 
+class YearNotesIn(BaseModel):
+    year: int = Field(ge=1900, le=2200)
+    notes: str | None = Field(default=None, max_length=20000)
+
+
 class YearTotals(BaseModel):
     income: Num
     expenses: Num
@@ -437,6 +442,7 @@ class YearReview(BaseModel):
     totals: YearTotals
     previous: YearTotals | None  # the year before, when both years have all twelve months
     months: list[YearReviewMonth]
+    notes: str | None
     net_worth: YearNetWorth | None
     accounts: list[YearAccount]  # with any balance in the year, largest latest balance first
     dividends: Num
