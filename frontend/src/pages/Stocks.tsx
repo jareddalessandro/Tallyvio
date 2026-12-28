@@ -420,10 +420,10 @@ export default function StocksPage() {
                       Quantity
                     </Table.Th>
                     <Table.Th ta="right" className="hide-xs">
-                      Avg cost
+                      Price
                     </Table.Th>
                     <Table.Th ta="right" className="hide-xs">
-                      Price
+                      Avg cost
                     </Table.Th>
                     {header('value', 'Value', 'right')}
                     {header('allocation', 'Allocation', 'right', 'hide-xs')}
@@ -446,11 +446,10 @@ export default function StocksPage() {
                 <Table.Tfoot>
                   <Table.Tr>
                     <Table.Th>Total</Table.Th>
-                    <Table.Th colSpan={2} className="hide-xs" />
+                    <Table.Th colSpan={3} className="hide-xs" />
                     <Table.Th ta="right" className="num hide-xs">
                       {money(totals.cost)}
                     </Table.Th>
-                    <Table.Th className="hide-xs" />
                     <Table.Th ta="right" className="num">
                       {money(totals.value)}
                     </Table.Th>
@@ -732,18 +731,18 @@ function FigureCells({ f, total, costNote }: { f: Figures; total: number; costNo
         {cash ? '—' : quantity(f.quantity)}
       </Table.Td>
       <Table.Td ta="right" className="num hide-xs">
-        {money(f.cost_per_unit)}
-        {f.cost_basis != null && costNote && (
-          <Text size="xs" c="dimmed">
-            {costNote}
-          </Text>
-        )}
-      </Table.Td>
-      <Table.Td ta="right" className="num hide-xs">
         {money(f.price)}
         {f.price_date && (
           <Text size="xs" c="dimmed">
             {dateLabel(f.price_date)}
+          </Text>
+        )}
+      </Table.Td>
+      <Table.Td ta="right" className="num hide-xs">
+        {money(f.cost_per_unit)}
+        {f.cost_basis != null && costNote && (
+          <Text size="xs" c="dimmed">
+            {costNote}
           </Text>
         )}
       </Table.Td>
