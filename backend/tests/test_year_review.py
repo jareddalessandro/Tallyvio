@@ -140,6 +140,39 @@ def test_account_balances_by_month(client, today):
     assert review(client, 2027)["accounts"] == []
 
 
+def test_every_account_at_the_end_of_the_year(client, today):
+    checking, house = account(client, "Checking"), account(client, "House", subtype="real_estate")
+    broker, loan = account(client, "Broker", subtype="brokerage"), account(client, "Loan", "liability", "auto_loan")
+    account(client, "Never used")
+    assert review(client)["year_end"] is None
+    balances(client, "2026-06", {checking: 1000, house: 5000, broker: 300, loan: 900})
+    balances(client, "2026-07", {checking: 1100})
+    # No December yet: the last month filled in.
+    assert review(client)["year_end"]["as_of"] == "2026-06-30"
+    today(date(2026, 12, 31))
+    balances(client, "2026-12", {checking: 2000, broker: 400, loan: 700})
+    for day in (date(2026, 12, 31), date(2027, 2, 1)):
+        today(day)
+        end = review(client)["year_end"]
+        assert (end["month"], end["as_of"]) == ("2026-12", "2026-12-31")
+        assert [(g["name"], g["total"], [(a["name"], a["balance"]) for a in g["accounts"]]) for g in end["groups"]] == [
+            ("Cash", 2000, [("Checking", 2000)]), ("Investments", 400, [("Broker", 400)]),
+            ("Other assets", 0, [("House", None)]), ("Liabilities", 700, [("Loan", 700)]),
+        ]
+        assert (end["assets"], end["net_worth"]) == (2400, 1700)
+    text = pdf_text(client)
+    assert "Account balances as of December 31, 2026" in text
+    for line in ("Checking $2,000.00", "Broker $400.00", "House Not entered", "Total assets $2,400.00",
+                 "Loan $700.00", "Net worth $1,700.00"):
+        assert line in text
+    # Archived since, but it still had a balance that December. One without a balance drops off.
+    for i in (broker, house):
+        client.patch(f"/api/accounts/{i}", json={"is_archived": True})
+    assert [g["name"] for g in review(client)["year_end"]["groups"]] == ["Cash", "Investments", "Liabilities"]
+    today(date(2026, 12, 10))
+    assert review(client)["year_end"]["as_of"] == "2026-12-10"
+
+
 def test_net_worth_without_last_december(client, today):
     checking = account(client, "Checking")
     balances(client, "2026-03", {checking: 100})

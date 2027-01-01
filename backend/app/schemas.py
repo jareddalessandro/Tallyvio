@@ -426,6 +426,27 @@ class YearAccount(BaseModel):
     points: list[YearAccountPoint]
 
 
+class YearEndAccount(BaseModel):
+    id: int
+    name: str
+    subtype: str
+    balance: Num | None  # null when it had a balance earlier but none was entered for this month
+
+
+class YearEndGroup(BaseModel):
+    name: str  # as in YearNetWorthGroup
+    total: Num
+    accounts: list[YearEndAccount]  # largest first
+
+
+class YearEndBalances(BaseModel):
+    month: str  # December, or the latest month to go by when it has no balances (yet)
+    as_of: date  # that month's last day, or today while it's still running
+    groups: list[YearEndGroup]
+    assets: Num
+    net_worth: Num
+
+
 class YearReviewItem(BaseModel):
     id: int
     date: date
@@ -445,6 +466,7 @@ class YearReview(BaseModel):
     notes: str | None
     net_worth: YearNetWorth | None
     accounts: list[YearAccount]  # with any balance in the year, largest latest balance first
+    year_end: YearEndBalances | None
     dividends: Num
     realized_gain: Num | None
     investments: list[YearReviewTicker]
