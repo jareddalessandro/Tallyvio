@@ -166,7 +166,7 @@ def test_company_sharing(client, people):
     people.act_as(partner)
     # Their own "Acme LLC" and the shared one.
     assert sorted(c["role"] for c in client.get("/api/companies").json()) == ["editor", "owner"]
-    assert client.get(f"/api/companies/{cid}/summary").json()["income"] == 900
+    assert client.get(f"/api/companies/{cid}/summary", params={"year": 2026}).json()["income"] == 900
     added = client.post(f"/api/companies/{cid}/entries", json={"kind": "expense", "date": "2026-02-03", "description": "Hosting", "amount": 40})
     assert added.status_code == 201
     assert client.delete(f"/api/companies/{cid}").status_code == 403  # only the owner can delete
