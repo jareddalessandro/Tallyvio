@@ -7,11 +7,11 @@
 {$DOMAIN} {
 	encode zstd gzip
 
-	# Statement PDFs and photos are small. An export brought back in can hold 100 MB of vehicle files (the
-	# backend allows 160 MB in all).
+	# Statement PDFs and photos are small. An export brought back in can hold 300 MB of vehicle files (the
+	# backend allows 360 MB in all).
 	@import path /api/import
 	request_body @import {
-		max_size 170MB
+		max_size 380MB
 	}
 	@not_import not path /api/import
 	request_body @not_import {

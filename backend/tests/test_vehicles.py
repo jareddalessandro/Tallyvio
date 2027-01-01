@@ -206,6 +206,8 @@ def test_service_history_pdf(client, costs, receipts):
     with pdfplumber.open(io.BytesIO(r.content)) as doc:
         text = "\n".join(p.extract_text() for p in doc.pages)
         assert len(doc.pages) == (4 if receipts else 1)
+        assert doc.metadata["Title"].endswith("service history")
+        assert all(f"Page {n}" in p.extract_text() for n, p in enumerate(doc.pages, 1))
         assert sum(len(p.images) for p in doc.pages) == (3 if receipts else 0)
     for shown in ("2019 Honda Civic", "2HGFC2F59KH500001", "Oil change", "Jiffy & Sons", "61,000", "Brakes <front>"):
         assert shown in text
@@ -299,3 +301,14 @@ def test_renewals(client, people):
     assert client.delete(f"{url}/{insurance['id']}").status_code == 404
     people.act_as(None)
     assert client.delete(f"{url}/{insurance['id']}").status_code == 204
+
+
+def test_too_many_receipts_for_a_pdf(client, monkeypatch):
+    from app.services import vehicle_history
+
+    car = add_vehicle(client)
+    upload_file(client, car, add_entry(client, car)["id"], photo(), "a.jpg")
+    monkeypatch.setattr(vehicle_history, "MAX_RECEIPTS", 100)
+    url = f"/api/vehicles/{car}/service-history"
+    assert client.get(url).status_code == 400
+    assert client.get(url, params={"receipts": False}).status_code == 200

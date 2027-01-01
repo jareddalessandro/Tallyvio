@@ -35,8 +35,8 @@ from app.tenancy import HouseholdCtx, HouseholdDep
 
 router = APIRouter(prefix="/api/vehicles", tags=["vehicles"])
 
-# A household's photos and PDFs together. Keeps its export small enough to import again (see backup.py).
-MAX_TOTAL = 100 * 1024 * 1024
+# A household's photos and PDFs together. Its export must stay small enough to import again (see backup.py).
+MAX_TOTAL = 300 * 1024 * 1024
 MAX_PER_ENTRY = 10
 # How far apart a payment's date here and on the Income Statement may be and still look like the same one.
 NEAR = timedelta(days=7)
@@ -196,10 +196,13 @@ def service_history(vehicle_id: int, ctx: HouseholdDep, costs: bool = True, rece
         # Read on its own rather than through the object, which would keep every file in memory.
         return ctx.db.scalar(select(VehicleAttachment.data).where(VehicleAttachment.id == attachment.id))
 
-    content = vehicle_history.render_pdf(
-        vehicle, [e for e in entries if e.kind == VehicleEntryKind.service], latest_reading(vehicle, entries),
-        costs=costs, load=load if receipts else None, generated=ctx.today(),
-    )
+    try:
+        content = vehicle_history.render_pdf(
+            vehicle, [e for e in entries if e.kind == VehicleEntryKind.service], latest_reading(vehicle, entries),
+            costs=costs, load=load if receipts else None, generated=ctx.today(),
+        )
+    except vehicle_history.TooManyReceipts:
+        raise HTTPException(400, "There are too many receipts for one PDF. Export it without them.")
     name = vehicle_history.file_name(vehicle)
     return Response(content, media_type="application/pdf", headers={"Content-Disposition": f'attachment; filename="{name}"'})
 
@@ -363,7 +366,7 @@ def add_attachment(vehicle_id: int, entry_id: int, ctx: HouseholdDep, file: Uplo
         )
     )
     if used + len(data) > MAX_TOTAL:
-        raise HTTPException(400, "Your vehicle files have reached the 100 MB limit. Delete some to add more.")
+        raise HTTPException(400, "Your vehicle files have reached the 300 MB limit. Delete some to add more.")
     attachment = VehicleAttachment(
         household_id=ctx.household_id, entry_id=entry_id, name=stored_name(file.filename, content_type),
         content_type=content_type, size=len(data), data=data,

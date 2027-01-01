@@ -12,8 +12,8 @@ from app.tenancy import CompanyDep, HouseholdCtx, HouseholdDep
 router = APIRouter(prefix="/api", tags=["export and import"])
 
 MAX_BYTES = 50 * 1024 * 1024  # the JSON
-# With vehicle photos and PDFs (at most 100 MB, see vehicles.py). The Caddyfile allows the same.
-MAX_ZIP_BYTES = 160 * 1024 * 1024
+# With vehicle photos and PDFs (at most 300 MB, see vehicles.py). The Caddyfile allows a little more.
+MAX_ZIP_BYTES = 360 * 1024 * 1024
 
 
 def _download(file: ExportFile, name: str) -> Response:

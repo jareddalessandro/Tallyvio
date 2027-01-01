@@ -66,11 +66,16 @@ services:
       TZ: ${TZ:-America/Phoenix}
       API_DOCS: "false"
       HOME: /tmp
-    # Runs as an unprivileged user on a read-only filesystem; only /tmp is writable.
+      # Large uploads and exports (up to 360 MB with vehicle files) pass through here as temporary files.
+      TMPDIR: /var/tmp
+    # Runs as an unprivileged user on a read-only filesystem; only /tmp and /var/tmp are writable. /tmp is in
+    # memory and counts toward mem_limit, so the large files go to a volume on disk instead.
     user: "10001:10001"
     read_only: true
     tmpfs:
       - /tmp:size=256m
+    volumes:
+      - backend_tmp:/var/tmp
     depends_on:
       db:
         condition: service_healthy
@@ -126,5 +131,6 @@ services:
 
 volumes:
   pgdata:
+  backend_tmp:
   caddy_data:
   caddy_config:

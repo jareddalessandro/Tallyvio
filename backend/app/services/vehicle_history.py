@@ -4,6 +4,7 @@ Holds only what a buyer needs: the vehicle, its mileage, and its service records
 name, the purchase price, other expenses, or any notes.
 """
 
+import gc
 import io
 import re
 from collections.abc import Callable
@@ -14,6 +15,14 @@ from app.models import Vehicle, VehicleAttachment, VehicleEntry
 from app.services import attachments
 from app.services.documents import PdfKit, money
 from app.services.revenue_shares import long_date
+
+
+# The receipts' images together. The PDF is put together in memory, which the server has little of.
+MAX_RECEIPTS = 50 * 1024 * 1024
+
+
+class TooManyReceipts(Exception):
+    pass
 
 
 def vehicle_title(v: Vehicle) -> str:
@@ -35,7 +44,7 @@ def render_pdf(
     load: Callable[[VehicleAttachment], bytes] | None, generated: date,
 ) -> bytes:
     """`services` oldest first. `load` fetches an attachment's bytes; None leaves the attachments out."""
-    from reportlab.platypus import Image, KeepTogether, PageBreak, Spacer
+    from reportlab.platypus import Image, KeepTogether, Spacer
 
     k = PdfKit()
     title = vehicle_title(vehicle)
@@ -77,23 +86,35 @@ def render_pdf(
     else:
         story.append(k.p("No service records yet."))
 
-    if load:
-        max_height = k.page[1] - 2.3 * k.inch
-        for e in services:
-            for a in e.attachments:
-                label = f"Receipt {numbers[e.id]}: {e.description}, {long_date(e.date)}"
-                images = attachments.pages(a.content_type, load(a))
-                story.append(PageBreak())
-                if not images:
-                    story += [k.p(label, k.subtitle), k.p(f"{a.name} couldn't be read.", k.small)]
-                for n, data in enumerate(images):
-                    if n:
-                        story.append(PageBreak())
-                    image = Image(io.BytesIO(data))
-                    scale = min(k.width / image.imageWidth, max_height / image.imageHeight)
-                    image.drawWidth, image.drawHeight = image.imageWidth * scale, image.imageHeight * scale
-                    image.hAlign = "LEFT"
-                    part = f" (page {n + 1} of {len(images)})" if len(images) > 1 else ""
-                    story.append(KeepTogether([k.p(label + part, k.subtitle), Spacer(1, 8), image]))
+    footer, name = f"{title} · Service history", f"{title} service history"
+    report = k.build(story, footer, name)
+    if not numbers:
+        return report
 
-    return k.build(story, f"{title} · Service history", f"{title} service history")
+    # Each receipt's page is its own small PDF, joined at the end: reportlab keeps every image of a document
+    # decoded until it's finished, and then in reference cycles until they're collected, which for a few dozen
+    # photos is more memory than the server has.
+    parts = [report]
+    page = attachments.page_count(report)
+    total = 0
+    max_height = k.page[1] - 2.3 * k.inch
+    for e in services:
+        for a in e.attachments:
+            label = f"Receipt {numbers[e.id]}: {e.description}, {long_date(e.date)}"
+            images = attachments.pages(a.content_type, load(a))
+            total += sum(len(i) for i in images)
+            if total > MAX_RECEIPTS:
+                raise TooManyReceipts
+            contents = [[k.p(label, k.subtitle), k.p(f"{a.name} couldn't be read.", k.small)]] if not images else []
+            for n, data in enumerate(images):
+                image = Image(io.BytesIO(data))
+                scale = min(k.width / image.imageWidth, max_height / image.imageHeight)
+                image.drawWidth, image.drawHeight = image.imageWidth * scale, image.imageHeight * scale
+                image.hAlign = "LEFT"
+                part = f" (page {n + 1} of {len(images)})" if len(images) > 1 else ""
+                contents.append([KeepTogether([k.p(label + part, k.subtitle), Spacer(1, 8), image])])
+            for content in contents:
+                page += 1
+                parts.append(k.build(content, footer, name, first_page=page))
+                gc.collect()
+    return attachments.join_pdfs(parts)

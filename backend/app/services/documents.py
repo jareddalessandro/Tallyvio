@@ -79,9 +79,11 @@ class PdfKit:
         t.setStyle(TableStyle(style))
         return t
 
-    def build(self, story, footer_text: str, title: str) -> bytes:
+    def build(self, story, footer_text: str, title: str, first_page: int = 1) -> bytes:
+        from reportlab import rl_config
         from reportlab.platypus import SimpleDocTemplate
 
+        rl_config.useA85 = 0  # plain binary images and text instead of ASCII, a fifth smaller
         inch, page = self.inch, self.page
 
         def footer(canvas, doc):
@@ -89,7 +91,7 @@ class PdfKit:
             canvas.setFont("Helvetica", 8)
             canvas.setFillColor(self.muted)
             canvas.drawString(0.75 * inch, 0.5 * inch, footer_text)
-            canvas.drawRightString(page[0] - 0.75 * inch, 0.5 * inch, f"Page {doc.page}")
+            canvas.drawRightString(page[0] - 0.75 * inch, 0.5 * inch, f"Page {doc.page + first_page - 1}")
             canvas.restoreState()
 
         buffer = io.BytesIO()

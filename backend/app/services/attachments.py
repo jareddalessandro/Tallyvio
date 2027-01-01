@@ -10,6 +10,7 @@ import threading
 MAX_UPLOAD = 20 * 1024 * 1024
 MAX_PDF_PAGES = 30
 PHOTO_SIDE = 2000  # longest side, in pixels
+PAGE_SIDE = 1600  # the same, as a page of a document
 JPEG = "image/jpeg"
 PDF = "application/pdf"
 
@@ -93,10 +94,10 @@ def pages(content_type: str, data: bytes) -> list[bytes]:
 
     if content_type == JPEG:
         try:
-            Image.open(io.BytesIO(data), formats=("JPEG",)).verify()
+            with _lock:
+                return [_jpeg(Image.open(io.BytesIO(data), formats=("JPEG",)).convert("RGB"), PAGE_SIDE)]
         except Exception:
             return []
-        return [data]
     import pypdfium2
 
     with _lock:
@@ -108,11 +109,41 @@ def pages(content_type: str, data: bytes) -> list[bytes]:
             out = []
             for i in range(min(len(pdf), MAX_PDF_PAGES)):
                 page = pdf[i]
-                image = page.render(scale=PHOTO_SIDE / max(*page.get_size(), 1)).to_pil().convert("RGB")
-                out.append(_jpeg(image, PHOTO_SIDE))
+                image = page.render(scale=PAGE_SIDE / max(*page.get_size(), 1)).to_pil().convert("RGB")
+                out.append(_jpeg(image, PAGE_SIDE))
                 page.close()
             return out
         except pypdfium2.PdfiumError:
             return []
         finally:
             pdf.close()
+
+
+def page_count(pdf: bytes) -> int:
+    import pypdfium2
+
+    with _lock:
+        doc = pypdfium2.PdfDocument(pdf)
+        try:
+            return len(doc)
+        finally:
+            doc.close()
+
+
+def join_pdfs(parts: list[bytes]) -> bytes:
+    """All the parts' pages added to the first, which keeps its title. Empties `parts` as it goes, to save memory."""
+    import pypdfium2
+
+    with _lock:
+        parts.reverse()
+        joined = pypdfium2.PdfDocument(parts.pop())
+        try:
+            while parts:
+                part = pypdfium2.PdfDocument(parts.pop())
+                joined.import_pages(part)
+                part.close()
+            out = io.BytesIO()
+            joined.save(out)
+            return out.getvalue()
+        finally:
+            joined.close()
