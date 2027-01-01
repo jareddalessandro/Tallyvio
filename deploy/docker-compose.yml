@@ -45,7 +45,7 @@ services:
       exec uvicorn app.main:app --host 0.0.0.0 --port 8000 --proxy-headers --forwarded-allow-ips='*' --no-server-header"
     environment:
       # The version shown in the sidebar. Keep it the same as the root docker-compose.yml.
-      APP_VERSION: "1.1.2"
+      APP_VERSION: "1.2.0"
       DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-tallyvio}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB:-tallyvio}
       APP_DB_PASSWORD: ${APP_DB_PASSWORD:?Set APP_DB_PASSWORD in deploy/.env}
       AUTH_MODE: google
@@ -66,11 +66,16 @@ services:
       TZ: ${TZ:-America/Phoenix}
       API_DOCS: "false"
       HOME: /tmp
-    # Runs as an unprivileged user on a read-only filesystem; only /tmp is writable.
+      # Large uploads and exports (up to 360 MB with vehicle files) pass through here as temporary files.
+      TMPDIR: /var/tmp
+    # Runs as an unprivileged user on a read-only filesystem; only /tmp and /var/tmp are writable. /tmp is in
+    # memory and counts toward mem_limit, so the large files go to a volume on disk instead.
     user: "10001:10001"
     read_only: true
     tmpfs:
       - /tmp:size=256m
+    volumes:
+      - backend_tmp:/var/tmp
     depends_on:
       db:
         condition: service_healthy
@@ -126,5 +131,6 @@ services:
 
 volumes:
   pgdata:
+  backend_tmp:
   caddy_data:
   caddy_config:

@@ -39,6 +39,7 @@ RULES: tuple[Rule, ...] = (
     Rule("sign-in", 20, 60, lambda m, p: p.startswith("/api/auth/")),
     Rule("invites", 30, 3600, _invite),
     Rule("uploads", 30, 3600, lambda m, p: m == "POST" and p in ("/api/import", "/api/statements/preview")),
+    Rule("attachments", 120, 3600, lambda m, p: m == "POST" and p.startswith("/api/vehicles/") and p.endswith("/attachments")),
     Rule("writes", 300, 60, lambda m, p: m in WRITES),
     Rule("all", 600, 60, lambda m, p: True),
 )

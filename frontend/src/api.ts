@@ -48,6 +48,13 @@ import type {
   TotalsFrom,
   Transaction,
   TransactionInput,
+  Vehicle,
+  VehicleAttachment,
+  VehicleEntry,
+  VehicleEntryInput,
+  VehicleInput,
+  VehicleRenewal,
+  VehicleRenewalInput,
   YearReview,
 } from './types';
 
@@ -125,7 +132,11 @@ async function download(path: string): Promise<void> {
   const response = await fetch(`/api${path}`, { headers: baseHeaders() });
   if (!response.ok) throw await failure(response);
   const name = /filename="([^"]+)"/.exec(response.headers.get('Content-Disposition') ?? '')?.[1] ?? 'tallyvio.json';
-  const url = URL.createObjectURL(await response.blob());
+  saveBlob(await response.blob(), name);
+}
+
+export function saveBlob(blob: Blob, name: string) {
+  const url = URL.createObjectURL(blob);
   const link = document.createElement('a');
   link.href = url;
   link.download = name;
@@ -227,6 +238,39 @@ export const api = {
   createCreditCard: (body: CreditCardInput) => request<CreditCard>('POST', '/credit-cards', body),
   updateCreditCard: (id: number, body: CreditCardInput) => request<CreditCard>('PUT', `/credit-cards/${id}`, body),
   deleteCreditCard: (id: number) => request<void>('DELETE', `/credit-cards/${id}`),
+
+  vehicles: () => get<Vehicle[]>('/vehicles'),
+  vehicle: (id: number) => get<Vehicle>(`/vehicles/${id}`),
+  createVehicle: (body: VehicleInput) => request<Vehicle>('POST', '/vehicles', body),
+  updateVehicle: (id: number, body: VehicleInput) => request<Vehicle>('PUT', `/vehicles/${id}`, body),
+  deleteVehicle: (id: number) => request<void>('DELETE', `/vehicles/${id}`),
+  vehicleEntries: (id: number) => get<VehicleEntry[]>(`/vehicles/${id}/entries`),
+  createVehicleEntry: (id: number, body: VehicleEntryInput) => request<VehicleEntry>('POST', `/vehicles/${id}/entries`, body),
+  updateVehicleEntry: (id: number, entryId: number, body: VehicleEntryInput) =>
+    request<VehicleEntry>('PUT', `/vehicles/${id}/entries/${entryId}`, body),
+  deleteVehicleEntry: (id: number, entryId: number) => request<void>('DELETE', `/vehicles/${id}/entries/${entryId}`),
+  /** Expenses already on the Income Statement that look like this payment. */
+  vehicleDuplicates: (params: { date: string; amount: number; entry_id?: number }) =>
+    get<{ date: string; description: string }[]>(`/vehicles/possible-duplicates${qs(params)}`),
+  addVehicleFile: (id: number, entryId: number, file: File) => {
+    const body = new FormData();
+    body.append('file', file);
+    return request<VehicleAttachment>('POST', `/vehicles/${id}/entries/${entryId}/attachments`, body);
+  },
+  /** The file's contents. Fetched rather than linked to, since a link doesn't say which household it's for. */
+  vehicleFile: async (id: number, fileId: number): Promise<Blob> => {
+    const response = await fetch(`/api/vehicles/${id}/attachments/${fileId}`, { headers: baseHeaders() });
+    if (!response.ok) throw await failure(response);
+    return response.blob();
+  },
+  deleteVehicleFile: (id: number, fileId: number) => request<void>('DELETE', `/vehicles/${id}/attachments/${fileId}`),
+  createVehicleRenewal: (id: number, body: VehicleRenewalInput) =>
+    request<VehicleRenewal>('POST', `/vehicles/${id}/renewals`, body),
+  updateVehicleRenewal: (id: number, renewalId: number, body: VehicleRenewalInput) =>
+    request<VehicleRenewal>('PUT', `/vehicles/${id}/renewals/${renewalId}`, body),
+  deleteVehicleRenewal: (id: number, renewalId: number) => request<void>('DELETE', `/vehicles/${id}/renewals/${renewalId}`),
+  downloadServiceHistory: (id: number, options: { costs: boolean; receipts: boolean }) =>
+    download(`/vehicles/${id}/service-history${qs(options)}`),
 
   /** This household and every company you own, as one file. */
   downloadExport: () => download('/export'),

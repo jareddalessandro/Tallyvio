@@ -7,8 +7,14 @@
 {$DOMAIN} {
 	encode zstd gzip
 
-	# Export files and statement PDFs are the largest uploads (the backend allows 50 MB).
-	request_body {
+	# Statement PDFs and photos are small. An export brought back in can hold 300 MB of vehicle files (the
+	# backend allows 360 MB in all).
+	@import path /api/import
+	request_body @import {
+		max_size 380MB
+	}
+	@not_import not path /api/import
+	request_body @not_import {
 		max_size 60MB
 	}
 
@@ -20,8 +26,8 @@
 		Permissions-Policy "camera=(), microphone=(), geolocation=(), payment=(), usb=()"
 		Cross-Origin-Opener-Policy "same-origin"
 		# Mantine sets inline styles, hence 'unsafe-inline' for styles only. Google profile pictures are
-		# the one outside image source. Scripts come only from this site.
-		Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https://lh3.googleusercontent.com; font-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'"
+		# the one outside image source; blob: is for photos the app has fetched itself. Scripts come only from this site.
+		Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://lh3.googleusercontent.com; font-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'"
 		-Server
 	}
 

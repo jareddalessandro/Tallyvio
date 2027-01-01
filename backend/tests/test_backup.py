@@ -1,8 +1,11 @@
 """Export a household and companies to a file, and import it into another account."""
 
+import io
 import json
+import zipfile
 
 from tests.test_statements import accounts, august, commit_body, upload  # noqa: F401  (accounts is a fixture)
+from tests.test_vehicles import add_entry, add_vehicle, photo, upload_file
 
 MONTH = {"month": "2026-08"}
 
@@ -49,6 +52,17 @@ def build_everything(client, category_id) -> int:
         "name": "Sapphire", "payment_url": "chase.com", "annual_fee": 95, "annual_fee_month": 3,
         "benefits": ["3x dining"],
     })
+    car = add_vehicle(client, name="Civic", year=2019, vin="2HGFC2F59KH500001", purchase_date="2024-05-01",
+                      purchase_price=18500, purchase_mileage=42000, sold_date="2026-09-01",
+                      sold_price=12000, sold_mileage=61500, account_id=client.get("/api/accounts").json()[0]["id"])
+    client.post(f"/api/vehicles/{car}/renewals", json={
+        "kind": "warranty", "name": "Powertrain", "expires_on": "2027-05-01", "expires_mileage": 70000, "cost": 900,
+    })
+    oil = add_entry(client, car, description="Oil change", vendor="Jiffy Lube", date="2026-08-20", mileage=61000,
+                    amount=89.5, notes="Synthetic", on_income_statement=True)
+    upload_file(client, car, oil["id"], photo(), "oil.jpg")
+    add_entry(client, car, kind="expense", description="Registration", date="2026-08-21", amount=120)
+    add_entry(client, car, kind="mileage", date="2026-08-25", mileage=61200)
 
     cid = client.post("/api/companies", json={"name": "Apps LLC", "description": "Mobile apps"}).json()["id"]
     sam = client.post(f"/api/companies/{cid}/members", json={"name": "Sam", "equity_percent": 60}).json()["id"]
@@ -69,6 +83,8 @@ def build_everything(client, category_id) -> int:
 
 
 def snapshot(client, cid: int) -> dict:
+    vehicles = client.get("/api/vehicles").json()
+    records = [client.get(f"/api/vehicles/{v['id']}/entries").json() for v in vehicles]
     return strip_ids({
         "income_statement": client.get("/api/income-statement", params=MONTH).json(),
         "year_review": client.get("/api/year-review", params={"year": 2026}).json(),
@@ -81,6 +97,14 @@ def snapshot(client, cid: int) -> dict:
         "holdings": client.get("/api/holdings").json(),
         "investment_transactions": client.get("/api/investment-transactions").json(),
         "cards": client.get("/api/credit-cards").json(),
+        "vehicles": vehicles,
+        "vehicle_records": records,
+        # The ids differ after an import, but whether a record is linked doesn't.
+        "vehicle_links": [[e["transaction_id"] is not None for e in es] for es in records],
+        "vehicle_files": [
+            client.get(f"/api/vehicles/{v['id']}/attachments/{a['id']}").content
+            for v, es in zip(vehicles, records) for e in es for a in e["attachments"]
+        ],
         "company": client.get(f"/api/companies/{cid}").json(),
         "company_summary": client.get(f"/api/companies/{cid}/summary", params={"year": 2026}).json(),
         "entries": client.get(f"/api/companies/{cid}/entries", params={"year": 2026}).json(),
@@ -98,7 +122,11 @@ def test_export_and_import_round_trip(client, people, accounts, category_id):  #
     exported = client.get("/api/export")
     assert exported.status_code == 200
     assert exported.headers["content-disposition"].startswith('attachment; filename="tallyvio-export-')
-    data = exported.json()
+    # It has a photo of a service record, so it's a zip.
+    assert exported.headers["content-disposition"].endswith('.zip"')
+    with zipfile.ZipFile(io.BytesIO(exported.content)) as archive:
+        assert len(archive.namelist()) == 2
+        data = json.loads(archive.read("export.json"))
     assert data["format"] == "tallyvio-export" and data["version"] == 1
     assert len(data["companies"]) == 1
 
@@ -107,7 +135,7 @@ def test_export_and_import_round_trip(client, people, accounts, category_id):  #
     result = import_file(client, exported.content)
     assert result.status_code == 200, result.text
     assert result.json() == {
-        "household": True, "companies": ["Apps LLC"], "transactions": 11, "entries": 4, "holdings": 1,
+        "household": True, "companies": ["Apps LLC"], "transactions": 12, "entries": 4, "holdings": 1,
     }
     new_cid = client.get("/api/companies").json()[0]["id"]
     assert snapshot(client, new_cid) == before
@@ -175,3 +203,30 @@ def test_rejects_bad_files(client, people):
     unsafe["household"]["credit_cards"] = [{"name": "Evil", "payment_url": "javascript:alert(1)"}]
     response = import_file(client, json.dumps(unsafe).encode())
     assert response.status_code == 400 and "credit_cards" in response.json()["detail"]
+
+
+def test_damaged_zips(client, people, category_id):
+    car = add_vehicle(client)
+    entry = add_entry(client, car)
+    upload_file(client, car, entry["id"], photo(), "a.jpg")
+    with zipfile.ZipFile(io.BytesIO(client.get("/api/export/household").content)) as archive:
+        export = archive.read("export.json")
+        name = next(n for n in archive.namelist() if n != "export.json")
+
+    def zipped(files: dict) -> bytes:
+        out = io.BytesIO()
+        with zipfile.ZipFile(out, "w") as z:
+            for path, data in files.items():
+                z.writestr(path, data)
+        return out.getvalue()
+
+    people.act_as(people.add("new@example.com"))
+    for content, message in [
+        (zipped({"other.txt": b"hi"}), "isn't a Tallyvio export"),
+        (zipped({"export.json": export}), "missing"),
+        (zipped({"export.json": export, name: b"<html>"}), "isn't a photo"),
+        (export, "missing"),  # the JSON taken out of its zip
+    ]:
+        result = import_file(client, content)
+        assert result.status_code == 400 and message in result.json()["detail"], result.text
+        assert client.get("/api/vehicles").json() == []

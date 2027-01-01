@@ -5,4 +5,4 @@ bump TERMS_VERSION (the date of the change) and the "last updated" date there: e
 to agree to the new version before carrying on.
 """
 
-TERMS_VERSION = "2026-11-01"
+TERMS_VERSION = "2027-01-01"

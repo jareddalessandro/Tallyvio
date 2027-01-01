@@ -3,6 +3,7 @@ import { useDisclosure } from '@mantine/hooks';
 import {
   IconBriefcase,
   IconCalendarStats,
+  IconCar,
   IconChartLine,
   IconCreditCard,
   IconDatabaseExport,
@@ -40,6 +41,8 @@ import { PrivacyPage, TermsPage } from './pages/Legal';
 import OnboardingPage from './pages/Onboarding';
 import SharingPage from './pages/Sharing';
 import StocksPage from './pages/Stocks';
+import VehiclePage from './pages/Vehicle';
+import VehiclesPage from './pages/Vehicles';
 import YearInReviewPage from './pages/YearInReview';
 
 const NAV = [
@@ -49,6 +52,7 @@ const NAV = [
   { to: '/investments', label: 'Investments', icon: IconChartLine },
   { to: '/year-in-review', label: 'Year in Review', icon: IconCalendarStats },
   { to: '/credit-cards', label: 'Credit Card Info', icon: IconCreditCard },
+  { to: '/vehicles', label: 'Vehicles', icon: IconCar },
   { to: '/companies', label: 'Companies', icon: IconBriefcase },
   { to: '/settings', label: 'Categories', icon: IconSettings },
   { to: '/data', label: 'Export & import', icon: IconDatabaseExport },
@@ -113,8 +117,11 @@ function Shell({ me, site }: { me: Me | undefined; site: Site | undefined }) {
   const [opened, { toggle, close }] = useDisclosure();
   const { pathname } = useLocation();
   const { data: companies = [] } = useQuery({ queryKey: ['companies'], queryFn: () => api.companies() });
-  // Tabs with their own links underneath, which can be collapsed: each company under Companies.
+  const { data: vehicles = [] } = useQuery({ queryKey: ['vehicles'], queryFn: () => api.vehicles() });
+  // Tabs with their own links underneath, which can be collapsed: each company under Companies, and each
+  // vehicle you still have under Vehicles.
   const groups: Record<string, NavGroupItem[]> = {
+    '/vehicles': vehicles.filter((v) => !v.sold_date).map((v) => ({ to: `/vehicles/${v.id}`, label: v.name })),
     '/companies': companies.map((c) => ({
       to: `/companies/${c.id}`,
       label: c.name,
@@ -213,6 +220,8 @@ function Shell({ me, site }: { me: Me | undefined; site: Site | undefined }) {
           <Route path="/stocks" element={<StocksRedirect />} />
           <Route path="/year-in-review" element={<YearInReviewPage />} />
           <Route path="/credit-cards" element={<CreditCardsPage />} />
+          <Route path="/vehicles" element={<VehiclesPage />} />
+          <Route path="/vehicles/:id" element={<VehiclePage />} />
           <Route path="/companies" element={<CompaniesPage />} />
           <Route path="/companies/:id" element={<CompanyPage />} />
           <Route path="/settings" element={<SettingsPage />} />

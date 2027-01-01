@@ -23,6 +23,7 @@ from app.routers import (
     statements,
     stocks,
     transactions,
+    vehicles,
     year_review,
 )
 from app.tenancy import READ_METHODS, ensure_local_user
@@ -89,7 +90,7 @@ async def require_csrf_header(request: Request, call_next):
 app.middleware("http")(rate_limit)
 
 
-for module in (auth, me, admin, sharing, categories, budget, balance_sheet, transactions, statements, stocks, dividends, credit_cards, companies, year_review, backup):
+for module in (auth, me, admin, sharing, categories, budget, balance_sheet, transactions, statements, stocks, dividends, credit_cards, vehicles, companies, year_review, backup):
     app.include_router(module.router)
 
 

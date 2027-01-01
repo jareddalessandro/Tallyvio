@@ -76,3 +76,5 @@ export const SERIES_ORDER = (item: { value?: unknown }) => SERIES_RANK[String(it
 /** Dividends per share run to fractions of a cent, e.g. $2.044. */
 export const perShare = (value: number) =>
   value.toLocaleString('en-US', { style: 'currency', currency: 'USD', minimumFractionDigits: 2, maximumFractionDigits: 6 });
+
+export const miles = (n: number | null | undefined) => (n == null ? '—' : `${n.toLocaleString('en-US')} mi`);

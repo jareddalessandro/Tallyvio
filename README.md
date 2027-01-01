@@ -30,6 +30,7 @@ Everything is bound to `127.0.0.1`, so it's only reachable from this computer. B
 - **Investments** covers stocks, ETFs, crypto (`BTC` is saved as `BTC-USD`) and cash, with gains, allocation and history. Dividends are added to the account's cash automatically when they're paid, or buy more shares for holdings set to reinvest them.
 - **Year in Review** sums up a year: income, expenses, savings rate, net worth change, every account's year-end balance, dividends and realized gains, with notes and a PDF.
 - **Credit Card Info** keeps each card's payment site, benefits and annual fee (never card numbers).
+- **Vehicles** has a page for each car: service records with photos or PDFs of the receipts, expenses, mileage, registration, insurance and warranty dates, and a service history PDF to give a buyer. An expense can also be added to the Income Statement's unexpected items.
 - **Companies** tracks businesses you have a stake in: owners, income and expenses, revenue shares, and year-end statements.
 - **Categories** lets you add, rename, recolor, or archive categories.
 - **Export & import** downloads everything to a file, or brings in a file from another Tallyvio.

@@ -10,6 +10,7 @@ from sqlalchemy import (
     Enum,
     ForeignKey,
     Integer,
+    LargeBinary,
     Numeric,
     String,
     Text,
@@ -231,6 +232,21 @@ class CompanyEntryKind(str, enum.Enum):
     # Money a revenue-share payee paid the company for their share (a sale of future revenue). Not income:
     # it's a liability, repaid by the payments made to that payee. Always linked to the agreement.
     funding = "funding"
+
+
+class VehicleEntryKind(str, enum.Enum):
+    # Maintenance or a repair. These make up the service history a buyer gets.
+    service = "service"
+    # Anything else the vehicle costs: fuel, insurance, registration.
+    expense = "expense"
+    # An odometer reading on its own.
+    mileage = "mileage"
+
+
+class VehicleRenewalKind(str, enum.Enum):
+    registration = "registration"
+    insurance = "insurance"
+    warranty = "warranty"
 
 
 class RevenueShareBasis(str, enum.Enum):
@@ -553,6 +569,106 @@ class CreditCard(Base):
     # Short benefit lines in display order, e.g. "3% back on dining".
     benefits: Mapped[list[str]] = mapped_column(JSONB, default=list, server_default="[]")
     notes: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class Vehicle(Base):
+    """A car (or truck, motorcycle...) the household keeps records for."""
+
+    __tablename__ = "vehicles"
+    __table_args__ = (UniqueConstraint("household_id", "name"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    household_id: Mapped[int] = _household_id()
+    # What the household calls it, e.g. "Dad's truck".
+    name: Mapped[str] = mapped_column(String(100))
+    year: Mapped[int | None] = mapped_column(Integer)
+    make: Mapped[str | None] = mapped_column(String(60))
+    model: Mapped[str | None] = mapped_column(String(100))
+    vin: Mapped[str | None] = mapped_column(String(17))
+    purchase_date: Mapped[date | None] = mapped_column(Date)
+    purchase_price: Mapped[Decimal | None] = mapped_column(MONEY)
+    purchase_mileage: Mapped[int | None] = mapped_column(Integer)
+    # Set once it's sold. Its records are kept.
+    sold_date: Mapped[date | None] = mapped_column(Date)
+    sold_price: Mapped[Decimal | None] = mapped_column(MONEY)
+    sold_mileage: Mapped[int | None] = mapped_column(Integer)
+    # The Balance Sheet account that holds its value. Only ever read from here: the Balance Sheet stays the
+    # one place the value is entered and counted.
+    account_id: Mapped[int | None] = mapped_column(ForeignKey("accounts.id", ondelete="SET NULL"))
+    notes: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+    renewals: Mapped[list["VehicleRenewal"]] = relationship(
+        lazy="selectin", cascade="all, delete-orphan", passive_deletes=True, order_by="VehicleRenewal.id"
+    )
+
+
+class VehicleRenewal(Base):
+    """A registration, insurance policy or warranty: when it ends and what it costs. The cost is for
+    reference; what was actually paid is recorded as expenses."""
+
+    __tablename__ = "vehicle_renewals"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    household_id: Mapped[int] = _household_id()
+    vehicle_id: Mapped[int] = mapped_column(ForeignKey("vehicles.id", ondelete="CASCADE"), index=True)
+    kind: Mapped[VehicleRenewalKind] = mapped_column(_enum(VehicleRenewalKind))
+    # The insurer, or what a warranty covers.
+    name: Mapped[str | None] = mapped_column(String(100))
+    expires_on: Mapped[date | None] = mapped_column(Date)
+    # Warranties often end at a mileage too, whichever comes first.
+    expires_mileage: Mapped[int | None] = mapped_column(Integer)
+    cost: Mapped[Decimal | None] = mapped_column(MONEY)
+    # The cost is paid every this many months; null for once.
+    cost_months: Mapped[int | None] = mapped_column(Integer)
+    notes: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class VehicleEntry(Base):
+    """A service record, another expense, or an odometer reading."""
+
+    __tablename__ = "vehicle_entries"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    household_id: Mapped[int] = _household_id()
+    vehicle_id: Mapped[int] = mapped_column(ForeignKey("vehicles.id", ondelete="CASCADE"), index=True)
+    kind: Mapped[VehicleEntryKind] = mapped_column(_enum(VehicleEntryKind))
+    date: Mapped[date] = mapped_column(Date)
+    # What was done or paid for. Null only for odometer readings.
+    description: Mapped[str | None] = mapped_column(String(200))
+    # The shop, or who was paid.
+    vendor: Mapped[str | None] = mapped_column(String(100))
+    mileage: Mapped[int | None] = mapped_column(Integer)
+    amount: Mapped[Decimal | None] = mapped_column(MONEY)
+    notes: Mapped[str | None] = mapped_column(Text)
+    # The unexpected expense this entry added to the Income Statement. The two are kept in step; deleting
+    # the transaction there only unlinks it.
+    transaction_id: Mapped[int | None] = mapped_column(
+        ForeignKey("transactions.id", ondelete="SET NULL"), unique=True
+    )
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+    attachments: Mapped[list["VehicleAttachment"]] = relationship(
+        lazy="selectin", cascade="all, delete-orphan", passive_deletes=True, order_by="VehicleAttachment.id"
+    )
+
+
+class VehicleAttachment(Base):
+    """A photo or PDF of a service record or receipt. Kept in the database so the backups, the row-level
+    security and deletion cover it like everything else."""
+
+    __tablename__ = "vehicle_attachments"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    household_id: Mapped[int] = _household_id()
+    entry_id: Mapped[int] = mapped_column(ForeignKey("vehicle_entries.id", ondelete="CASCADE"), index=True)
+    name: Mapped[str] = mapped_column(String(200))
+    content_type: Mapped[str] = mapped_column(String(40))
+    size: Mapped[int] = mapped_column(Integer)
+    # Loaded only when the file itself is asked for.
+    data: Mapped[bytes] = mapped_column(LargeBinary, deferred=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
