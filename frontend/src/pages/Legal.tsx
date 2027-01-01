@@ -98,11 +98,16 @@ export function PrivacyPage({ site, signedIn = false }: { site: Site | undefined
         </List.Item>
         <List.Item>
           <b>What you put in Tallyvio</b>: budgets, transactions, account balances, investment holdings and trades, credit
-          card reference details, company records, notes and categories.
+          card reference details, vehicles and their records, company records, notes and categories.
         </List.Item>
         <List.Item>
           <b>Bank statements you upload.</b> A statement PDF is read to pull out its transactions and balances, then
           discarded. The file itself is never stored. The transactions you choose to import are stored.
+        </List.Item>
+        <List.Item>
+          <b>Photos and PDFs you add to a vehicle&apos;s records.</b> These are stored until you delete them. Photos are
+          made smaller, and details the camera recorded with them, such as location, are removed. PDFs are kept as
+          they are.
         </List.Item>
         <List.Item>
           <b>Sharing details</b>: the email addresses you invite, and who has access to what.

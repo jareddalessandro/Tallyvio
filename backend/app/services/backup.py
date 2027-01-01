@@ -8,11 +8,16 @@ as data typed into the app. Ids in the file are only labels within the file; ref
 Importing a household fills the current one, which must be empty (only its default, unused categories,
 which are replaced). Each company in the file becomes a new company owned by the importer. It all happens
 in one transaction, so a file is imported completely or not at all.
+
+A household with vehicle photos or PDFs exports as a zip: the same JSON (EXPORT_NAME) plus each file. They're
+written and read one at a time, because together they can be larger than the server's memory allows.
 """
 
+import tempfile
+import zipfile
 from datetime import date, datetime, timezone
 from decimal import Decimal
-from typing import Literal
+from typing import IO, Literal
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from fastapi import HTTPException
@@ -52,6 +57,10 @@ from app.models import (
     StatementImport,
     Transaction,
     User,
+    Vehicle,
+    VehicleAttachment,
+    VehicleEntry,
+    VehicleRenewal,
     YearNote,
 )
 from app.schemas import (
@@ -65,10 +74,15 @@ from app.schemas import (
     HoldingIn,
     RevenueShareIn,
     TransactionIn,
+    VehicleEntryIn,
+    VehicleIn,
+    VehicleRenewalIn,
 )
+from app.services import attachments
 
 FORMAT = "tallyvio-export"
 VERSION = 1
+EXPORT_NAME = "export.json"  # the JSON inside a zip
 Money = Field(max_digits=14, decimal_places=2)
 
 
@@ -116,6 +130,7 @@ class XStatementImport(BaseModel):
 
 
 class XTransaction(TransactionIn):
+    id: int | None = None  # files from before vehicles don't have it
     source: Literal["manual", "statement"] = "manual"
     import_hash: str | None = Field(default=None, max_length=64)
     statement_import_id: int | None = None
@@ -173,6 +188,22 @@ class XDividendPayment(BaseModel):
     reinvest_price: Decimal | None = Field(default=None, gt=0, max_digits=20, decimal_places=6)
 
 
+class XVehicleAttachment(BaseModel):
+    name: str = Field(min_length=1, max_length=200)
+    file: str  # its path in the zip
+
+
+class XVehicleEntry(VehicleEntryIn):
+    # The unexpected expense it added to the Income Statement.
+    transaction_id: int | None = None
+    attachments: list[XVehicleAttachment] = []
+
+
+class XVehicle(VehicleIn):
+    renewals: list[VehicleRenewalIn] = []
+    entries: list[XVehicleEntry] = []
+
+
 class XHousehold(BaseModel):
     name: str = Field(min_length=1, max_length=100)
     timezone: str = Field(max_length=64)
@@ -190,6 +221,7 @@ class XHousehold(BaseModel):
     dividends_since: date | None = None
     dividend_payments: list[XDividendPayment] = []
     credit_cards: list[CreditCardIn] = []
+    vehicles: list[XVehicle] = []
 
     @field_validator("timezone")
     @classmethod
@@ -260,6 +292,16 @@ def export_household(db: Session, household: Household) -> XHousehold:
     ):
         snapshots.setdefault(s.account_id, []).append(XBalance(month=s.month, balance=s.balance, updated_at=s.updated_at))
 
+    entries: dict[int, list[XVehicleEntry]] = {}
+    for e in rows(VehicleEntry):
+        fields = {name: getattr(e, name) for name in VehicleEntryIn.model_fields}
+        entries.setdefault(e.vehicle_id, []).append(
+            XVehicleEntry(
+                **fields, transaction_id=e.transaction_id,
+                attachments=[XVehicleAttachment(name=a.name, file=_zip_path(a)) for a in e.attachments],
+            )
+        )
+
     return XHousehold(
         name=household.name,
         timezone=household.timezone,
@@ -285,7 +327,7 @@ def export_household(db: Session, household: Household) -> XHousehold:
         statement_imports=[XStatementImport.model_validate(s, from_attributes=True) for s in rows(StatementImport)],
         transactions=[
             XTransaction(
-                date=t.date, description=t.description, amount=t.amount, category_id=t.category_id,
+                id=t.id, date=t.date, description=t.description, amount=t.amount, category_id=t.category_id,
                 is_unexpected=t.is_unexpected, notes=t.notes, account_id=t.account_id, source=t.source,
                 import_hash=t.import_hash, statement_import_id=t.statement_import_id,
             )
@@ -311,6 +353,13 @@ def export_household(db: Session, household: Household) -> XHousehold:
             for p in rows(DividendPayment, DividendPayment.pay_date)
         ],
         credit_cards=[CreditCardIn.model_validate(c, from_attributes=True) for c in rows(CreditCard)],
+        vehicles=[
+            XVehicle(
+                **{name: getattr(v, name) for name in VehicleIn.model_fields}, entries=entries.get(v.id, []),
+                renewals=[VehicleRenewalIn.model_validate(r, from_attributes=True) for r in v.renewals],
+            )
+            for v in rows(Vehicle)
+        ],
     )
 
 
@@ -347,6 +396,27 @@ def build_export(db: Session, household: Household | None, companies: list[Compa
     )
 
 
+def _zip_path(attachment: VehicleAttachment) -> str:
+    return f"vehicle-files/{attachment.id}{'.pdf' if attachment.content_type == attachments.PDF else '.jpg'}"
+
+
+def zip_export(db: Session, household: Household, file: ExportFile) -> IO[bytes] | None:
+    """The export with the household's vehicle files, as an open temporary file. None if it has no files."""
+    rows = db.scalars(
+        select(VehicleAttachment).where(VehicleAttachment.household_id == household.id).order_by(VehicleAttachment.id)
+    ).all()
+    if not rows:
+        return None
+    out = tempfile.TemporaryFile()
+    # Photos and PDFs are already compressed.
+    with zipfile.ZipFile(out, "w", zipfile.ZIP_STORED) as z:
+        z.writestr(EXPORT_NAME, file.model_dump_json(indent=1), zipfile.ZIP_DEFLATED)
+        for a in rows:
+            z.writestr(_zip_path(a), db.scalar(select(VehicleAttachment.data).where(VehicleAttachment.id == a.id)))
+    out.seek(0)
+    return out
+
+
 # ---------- Import ----------
 
 def _ref(mapping: dict[int, int], old: int | None, what: str) -> int | None:
@@ -360,14 +430,35 @@ def _ref(mapping: dict[int, int], old: int | None, what: str) -> int | None:
 def household_is_empty(db: Session, household_id: int) -> bool:
     scoped = [
         Account, BudgetItem, Transaction, StatementImport, ImportRule, MonthSetting, Holding, InvestmentTransaction,
-        DividendPayment, CreditCard, YearNote,
+        DividendPayment, CreditCard, YearNote, Vehicle,
     ]
     return not any(
         db.scalar(select(exists().where(model.household_id == household_id))) for model in scoped
     )
 
 
-def import_household(db: Session, household: Household, data: XHousehold) -> None:
+def _import_files(db: Session, household_id: int, entry_id: int, files: list[XVehicleAttachment], archive) -> None:
+    for f in files:
+        try:
+            info = archive.getinfo(f.file) if archive else None
+        except KeyError:
+            info = None
+        if info is None:
+            raise HTTPException(400, f"The file is damaged: {f.name} is missing from it")
+        data = archive.read(info) if info.file_size <= attachments.MAX_UPLOAD else b""
+        content_type = attachments.sniff(data)
+        if content_type is None:
+            raise HTTPException(400, f"The file is damaged: {f.name} isn't a photo or a PDF")
+        row = VehicleAttachment(
+            household_id=household_id, entry_id=entry_id, name=f.name, content_type=content_type,
+            size=len(data), data=data,
+        )
+        db.add(row)
+        db.flush()
+        db.expunge(row)  # so they aren't all held in memory
+
+
+def import_household(db: Session, household: Household, data: XHousehold, archive: zipfile.ZipFile | None = None) -> None:
     hid = household.id
     if not household_is_empty(db, hid):
         raise HTTPException(
@@ -432,16 +523,20 @@ def import_household(db: Session, household: Household, data: XHousehold) -> Non
         db.flush()
         imports[s.id] = row.id
 
+    linked = {e.transaction_id for v in data.vehicles for e in v.entries}
+    transactions: dict[int, int] = {}  # only the ones a vehicle's record refers to
     for t in data.transactions:
-        db.add(
-            Transaction(
-                household_id=hid,
-                category_id=_ref(categories, t.category_id, "category"),
-                account_id=_ref(accounts, t.account_id, "account"),
-                statement_import_id=_ref(imports, t.statement_import_id, "statement import"),
-                **t.model_dump(exclude={"category_id", "account_id", "statement_import_id"}),
-            )
+        row = Transaction(
+            household_id=hid,
+            category_id=_ref(categories, t.category_id, "category"),
+            account_id=_ref(accounts, t.account_id, "account"),
+            statement_import_id=_ref(imports, t.statement_import_id, "statement import"),
+            **t.model_dump(exclude={"id", "category_id", "account_id", "statement_import_id"}),
         )
+        db.add(row)
+        if t.id is not None and t.id in linked:
+            db.flush()
+            transactions[t.id] = row.id
 
     for r in data.import_rules:
         db.add(
@@ -481,6 +576,24 @@ def import_household(db: Session, household: Household, data: XHousehold) -> Non
         )
     for c in data.credit_cards:
         db.add(CreditCard(household_id=hid, **c.model_dump()))
+    for v in data.vehicles:
+        vehicle = Vehicle(
+            household_id=hid, account_id=_ref(accounts, v.account_id, "account"),
+            **v.model_dump(exclude={"account_id", "renewals", "entries"}),
+        )
+        db.add(vehicle)
+        db.flush()
+        for r in v.renewals:
+            db.add(VehicleRenewal(household_id=hid, vehicle_id=vehicle.id, **r.model_dump()))
+        for e in v.entries:
+            entry = VehicleEntry(
+                household_id=hid, vehicle_id=vehicle.id,
+                transaction_id=_ref(transactions, e.transaction_id, "transaction"),
+                **e.model_dump(exclude={"transaction_id", "attachments"}),
+            )
+            db.add(entry)
+            db.flush()
+            _import_files(db, hid, entry.id, e.attachments, archive)
     db.flush()
 
 
@@ -538,19 +651,24 @@ def import_company(db: Session, user: User, data: XCompany) -> Company:
     return company
 
 
-def import_file(db: Session, user: User, household: Household | None, data: ExportFile) -> ImportResult:
+def import_file(
+    db: Session, user: User, household: Household | None, data: ExportFile, archive: zipfile.ZipFile | None = None
+) -> ImportResult:
     """Import everything in the file, or nothing. `household` is where its household goes (None when the
     importer can't write to one, which is only allowed if the file has no household)."""
     if data.household is not None and household is None:
         raise HTTPException(403, "Only a household's owner can import into it")
     try:
         if data.household is not None:
-            import_household(db, household, data.household)
+            import_household(db, household, data.household, archive)
         names = [import_company(db, user, c).name for c in data.companies]
         db.commit()
     except IntegrityError:
         db.rollback()
         raise HTTPException(400, "The file is damaged: it has duplicate rows (two of the same name, month or line)")
+    except (zipfile.BadZipFile, RuntimeError, NotImplementedError):  # a bad checksum, a password, odd compression
+        db.rollback()
+        raise HTTPException(400, "The file is damaged: a photo or PDF in it can't be read")
     except HTTPException:
         db.rollback()
         raise

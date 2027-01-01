@@ -700,3 +700,81 @@ export interface Site {
   /** APP_VERSION from the compose file, if set. */
   version: string | null;
 }
+
+// ---------- Vehicles ----------
+
+export type VehicleEntryKind = 'service' | 'expense' | 'mileage';
+export type VehicleRenewalKind = 'registration' | 'insurance' | 'warranty';
+
+export interface VehicleInput {
+  name: string;
+  year: number | null;
+  make: string | null;
+  model: string | null;
+  vin: string | null;
+  purchase_date: string | null;
+  purchase_price: number | null;
+  purchase_mileage: number | null;
+  sold_date: string | null;
+  sold_price: number | null;
+  sold_mileage: number | null;
+  /** The Balance Sheet account its value is read from. */
+  account_id: number | null;
+  notes: string | null;
+}
+
+export interface VehicleRenewalInput {
+  kind: VehicleRenewalKind;
+  name: string | null;
+  expires_on: string | null;
+  /** Warranties only. */
+  expires_mileage: number | null;
+  cost: number | null;
+  /** Paid every this many months; null for once. */
+  cost_months: number | null;
+  notes: string | null;
+}
+
+export interface VehicleRenewal extends VehicleRenewalInput {
+  id: number;
+}
+
+export interface Vehicle extends VehicleInput {
+  id: number;
+  renewals: VehicleRenewal[];
+  mileage: number | null;
+  mileage_date: string | null;
+  spent_this_year: number;
+  spent_total: number;
+  last_service_date: string | null;
+  last_service: string | null;
+  value: number | null;
+  value_month: string | null;
+  net_cost: number | null;
+}
+
+export interface VehicleEntryInput {
+  kind: VehicleEntryKind;
+  date: string;
+  description: string | null;
+  vendor: string | null;
+  mileage: number | null;
+  amount: number | null;
+  notes: string | null;
+  on_income_statement: boolean;
+}
+
+export interface VehicleAttachment {
+  id: number;
+  name: string;
+  content_type: string;
+  size: number;
+}
+
+export interface VehicleEntry extends Omit<VehicleEntryInput, 'on_income_statement'> {
+  id: number;
+  vehicle_id: number;
+  /** The unexpected expense it added to the Income Statement. */
+  transaction_id: number | null;
+  attachments: VehicleAttachment[];
+}

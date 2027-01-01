@@ -6,7 +6,7 @@ from fastapi import APIRouter, HTTPException, Query
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from app.models import BudgetItem, Category, CategoryKind, MonthSetting, Transaction
+from app.models import BudgetItem, Category, CategoryKind, MonthSetting, Transaction, VehicleEntry
 from app.months import add_months, format_month, month_bounds, parse_month
 from app.routers.balance_sheet import get_account
 from app.routers.categories import get_category
@@ -77,6 +77,10 @@ def update_transaction(transaction_id: int, body: TransactionIn, ctx: HouseholdD
         # Learn the correction so the next statement suggests it.
         kind = get_category(ctx, body.category_id).kind
         remember(db, ctx.household_id, txn.description, "in" if kind == CategoryKind.income else "out", body.category_id, False)
+    # A vehicle's record that added this expense follows a correction made here.
+    entry = db.scalar(select(VehicleEntry).where(VehicleEntry.transaction_id == txn.id))
+    if entry is not None:
+        entry.date, entry.amount = txn.date, txn.amount
     db.commit()
     db.refresh(txn)
     return txn

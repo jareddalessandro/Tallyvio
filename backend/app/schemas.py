@@ -19,6 +19,8 @@ from app.models import (
     DividendStatus,
     Frequency,
     InvestmentTxnKind,
+    VehicleEntryKind,
+    VehicleRenewalKind,
 )
 
 
@@ -646,7 +648,7 @@ class CreditCardOut(ORMModel):
     notes: str | None
 
 
-# ---------- Companies ----------
+# ---------- Shared text checks ----------
 
 def _required_text(v: str) -> str:
     if not v.strip():
@@ -657,6 +659,168 @@ def _required_text(v: str) -> str:
 def _blank_to_none(v: str | None) -> str | None:
     return (v or "").strip() or None
 
+
+# ---------- Vehicles ----------
+
+Miles = Annotated[int, Field(ge=0, le=9_999_999)]
+
+
+class VehicleIn(BaseModel):
+    name: str = Field(min_length=1, max_length=100)
+    year: int | None = Field(default=None, ge=1885, le=2200)
+    make: str | None = Field(default=None, max_length=60)
+    model: str | None = Field(default=None, max_length=100)
+    vin: str | None = Field(default=None, max_length=40)
+    purchase_date: date | None = None
+    purchase_price: Decimal | None = Field(default=None, ge=0, max_digits=14, decimal_places=2)
+    purchase_mileage: Miles | None = None
+    sold_date: date | None = None
+    sold_price: Decimal | None = Field(default=None, ge=0, max_digits=14, decimal_places=2)
+    sold_mileage: Miles | None = None
+    account_id: int | None = None
+    notes: str | None = None
+
+    _name = field_validator("name")(_required_text)
+    _optional = field_validator("make", "model", "notes")(_blank_to_none)
+
+    @field_validator("vin")
+    @classmethod
+    def _vin(cls, v: str | None) -> str | None:
+        v = re.sub(r"[\s-]", "", v or "").upper()
+        # Cars built before 1981 have shorter ones, so only the characters and the maximum are checked.
+        if v and not re.fullmatch(r"[A-Z0-9]{4,17}", v):
+            raise ValueError("A VIN is up to 17 letters and digits")
+        return v or None
+
+    @model_validator(mode="after")
+    def _sale(self):
+        if self.sold_date is None:
+            self.sold_price = self.sold_mileage = None
+        elif self.purchase_date and self.sold_date < self.purchase_date:
+            raise ValueError("The sale date is before the purchase date")
+        return self
+
+
+class VehicleRenewalIn(BaseModel):
+    kind: VehicleRenewalKind
+    name: str | None = Field(default=None, max_length=100)
+    expires_on: date | None = None
+    expires_mileage: Miles | None = None
+    cost: Decimal | None = Field(default=None, gt=0, max_digits=14, decimal_places=2)
+    cost_months: int | None = Field(default=None, ge=1, le=120)
+    notes: str | None = None
+
+    _optional = field_validator("name", "notes")(_blank_to_none)
+
+    @model_validator(mode="after")
+    def _complete(self):
+        if self.kind != VehicleRenewalKind.warranty:
+            self.expires_mileage = None
+        if self.cost is None:
+            self.cost_months = None
+        if self.expires_on is None and self.expires_mileage is None and self.cost is None:
+            raise ValueError("Enter when it expires or what it costs")
+        return self
+
+
+class VehicleRenewalOut(ORMModel):
+    id: int
+    kind: VehicleRenewalKind
+    name: str | None
+    expires_on: date | None
+    expires_mileage: int | None
+    cost: Num | None
+    cost_months: int | None
+    notes: str | None
+
+
+class VehicleOut(ORMModel):
+    id: int
+    name: str
+    year: int | None
+    make: str | None
+    model: str | None
+    vin: str | None
+    purchase_date: date | None
+    purchase_price: Num | None
+    purchase_mileage: int | None
+    sold_date: date | None
+    sold_price: Num | None
+    sold_mileage: int | None
+    account_id: int | None
+    notes: str | None
+    renewals: list[VehicleRenewalOut]
+    # The latest odometer reading, from any entry or the purchase.
+    mileage: int | None = None
+    mileage_date: date | None = None
+    # Service and other expenses (never the purchase price), this calendar year and in total.
+    spent_this_year: Num = Decimal(0)
+    spent_total: Num = Decimal(0)
+    last_service_date: date | None = None
+    last_service: str | None = None
+    # The latest balance of its Balance Sheet account.
+    value: Num | None = None
+    value_month: str | None = None
+    # Once sold, when both prices are known: purchase price + everything spent - sale price.
+    net_cost: Num | None = None
+
+
+class VehicleEntryIn(BaseModel):
+    kind: VehicleEntryKind
+    date: date
+    description: str | None = Field(default=None, max_length=200)
+    vendor: str | None = Field(default=None, max_length=100)
+    mileage: Miles | None = None
+    amount: Decimal | None = Field(default=None, gt=0, max_digits=14, decimal_places=2)
+    notes: str | None = None
+
+    _optional = field_validator("description", "vendor", "notes")(_blank_to_none)
+
+    @model_validator(mode="after")
+    def _complete(self):
+        if self.kind == VehicleEntryKind.mileage:
+            if self.mileage is None:
+                raise ValueError("Enter the mileage")
+            self.description = self.vendor = self.amount = None
+        elif self.description is None:
+            raise ValueError("Enter a description")
+        elif self.kind == VehicleEntryKind.expense and self.amount is None:
+            raise ValueError("Enter an amount")
+        return self
+
+
+class VehicleEntrySave(VehicleEntryIn):
+    # Also keep it as an unexpected expense on the Income Statement. Ignored without an amount.
+    on_income_statement: bool = False
+
+
+class VehicleAttachmentOut(ORMModel):
+    id: int
+    name: str
+    content_type: str
+    size: int
+
+
+class VehicleEntryOut(ORMModel):
+    id: int
+    vehicle_id: int
+    kind: VehicleEntryKind
+    date: date
+    description: str | None
+    vendor: str | None
+    mileage: int | None
+    amount: Num | None
+    notes: str | None
+    transaction_id: int | None
+    attachments: list[VehicleAttachmentOut]
+
+
+class PossibleDuplicate(BaseModel):
+    date: date
+    description: str
+
+
+# ---------- Companies ----------
 
 class CompanyIn(BaseModel):
     name: str = Field(min_length=1, max_length=100)
