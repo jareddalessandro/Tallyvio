@@ -16,12 +16,13 @@ import {
   IconUsers,
 } from '@tabler/icons-react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { Fragment, useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Link, Navigate, Route, Routes, useLocation } from 'react-router-dom';
 
 import { api, ApiError, currentHouseholdId, setHouseholdId, SIGNED_OUT_EVENT } from './api';
 import { CanEditContext } from './components/common';
 import { Logo } from './components/Logo';
+import { NavGroup, type NavGroupItem } from './components/NavGroup';
 import { householdLabel, PendingInvites } from './components/Sharing';
 import type { Me, Site } from './types';
 
@@ -111,8 +112,19 @@ function PublicLegal({ site }: { site: Site | undefined }) {
 function Shell({ me, site }: { me: Me | undefined; site: Site | undefined }) {
   const [opened, { toggle, close }] = useDisclosure();
   const { pathname } = useLocation();
-  // Each company gets its own link under Companies.
   const { data: companies = [] } = useQuery({ queryKey: ['companies'], queryFn: () => api.companies() });
+  // Tabs with their own links underneath, which can be collapsed: each company under Companies.
+  const groups: Record<string, NavGroupItem[]> = {
+    '/companies': companies.map((c) => ({
+      to: `/companies/${c.id}`,
+      label: c.name,
+      rightSection: c.role !== 'owner' && (
+        <Tooltip label={c.role === 'viewer' ? 'Shared with you, view only' : 'Shared with you'}>
+          {c.role === 'viewer' ? <IconEye size={14} stroke={1.6} /> : <IconUsers size={14} stroke={1.6} />}
+        </Tooltip>
+      ),
+    })),
+  };
   const accounts = me?.auth_mode === 'google';
   const household = me?.households.find((h) => h.id === currentHouseholdId()) ?? me?.households[0];
   const companyId = /^\/companies\/(\d+)/.exec(pathname)?.[1];
@@ -141,41 +153,21 @@ function Shell({ me, site }: { me: Me | undefined; site: Site | undefined }) {
         {me && me.households.length > 1 && <HouseholdSwitcher households={me.households} current={household?.id} />}
         <AppShell.Section grow component={ScrollArea} type="scroll">
         {NAV.filter((item) => (accounts || !item.accountsOnly) && (me?.is_admin || !item.adminOnly)).map(({ to, label, icon: Icon }) => (
-          <Fragment key={to}>
+          to in groups ? (
+            <NavGroup key={to} to={to} label={label} icon={<Icon size={18} stroke={1.6} />} items={groups[to]} onNavigate={close} />
+          ) : (
             <NavLink
+              key={to}
               component={Link}
               to={to}
               label={label}
               leftSection={<Icon size={18} stroke={1.6} />}
-              active={to === '/companies' ? pathname === to : pathname.startsWith(to)}
+              active={pathname.startsWith(to)}
               onClick={close}
               mb={4}
               style={{ borderRadius: 'var(--mantine-radius-md)' }}
             />
-            {to === '/companies' &&
-              companies.map((c) => (
-                <NavLink
-                  key={c.id}
-                  component={Link}
-                  to={`/companies/${c.id}`}
-                  label={c.name}
-                  active={pathname === `/companies/${c.id}`}
-                  onClick={close}
-                  mb={4}
-                  pl={44}
-                  py={6}
-                  rightSection={
-                    c.role !== 'owner' && (
-                      <Tooltip label={c.role === 'viewer' ? 'Shared with you, view only' : 'Shared with you'}>
-                        {c.role === 'viewer' ? <IconEye size={14} stroke={1.6} /> : <IconUsers size={14} stroke={1.6} />}
-                      </Tooltip>
-                    )
-                  }
-                  style={{ borderRadius: 'var(--mantine-radius-md)' }}
-                  styles={{ label: { fontSize: 'var(--mantine-font-size-sm)', overflow: 'hidden', textOverflow: 'ellipsis' } }}
-                />
-              ))}
-          </Fragment>
+          )
         ))}
         </AppShell.Section>
         {(accounts || site?.version) && (
