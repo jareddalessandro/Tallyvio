@@ -343,6 +343,23 @@ body {
   background-color: var(--surface-container-highest);
 }
 
+/* Sidebar tabs that collapse (NavGroup): the chevron sits over the right end of the tab's link. */
+.nav-group-toggle {
+  position: absolute;
+  right: 4px;
+  top: 50%;
+  transform: translateY(-50%);
+}
+.nav-group-toggle:active {
+  transform: translateY(-50%);
+}
+.nav-group-toggle svg {
+  transition: transform 150ms ease;
+}
+.nav-group-toggle svg[data-open] {
+  transform: rotate(90deg);
+}
+
 /* List rows: separated by spacing and a hover tone instead of divider lines. */
 .list-row {
   border-radius: var(--mantine-radius-sm);
