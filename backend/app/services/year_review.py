@@ -91,6 +91,33 @@ def render_pdf(review: YearReview, household: str, generated: date) -> bytes:
                          f"{', '.join(nw.missing_accounts)}.")
         section("Net worth", k.table(rows, widths, grand=[len(rows) - 1]), notes)
 
+    # Account balances at the end of the year
+    end = review.year_end
+    if end:
+        month = month_name(end.month, True)
+        rows, sections, indent, totals = [["Account", "Balance"]], [], [], []
+        for g in end.groups:
+            if g.name == "Liabilities" and len(end.groups) > 2:
+                totals.append(len(rows))
+                rows.append(["Total assets", money(end.assets)])
+            sections.append(len(rows))
+            rows.append([g.name, ""])
+            for a in g.accounts:
+                indent.append(len(rows))
+                rows.append([k.p(a.name), "Not entered" if a.balance is None else money(a.balance)])
+            totals.append(len(rows))
+            rows.append([f"Total {g.name.lower()}", money(g.total)])
+        if len(end.groups) > 1 and end.groups[-1].name != "Liabilities":
+            totals.append(len(rows))
+            rows.append(["Total assets", money(end.assets)])
+        rows.append(["Net worth", money(end.net_worth)])
+        notes = [f"The balances recorded for {month}. Liabilities are amounts owed."]
+        if any(a.balance is None for g in end.groups for a in g.accounts):
+            notes.append(f"Accounts marked \"Not entered\" have no balance for {month} and aren't part of the totals.")
+        section(f"Account balances as of {long_date(end.as_of)}",
+                k.table(rows, [width * 0.7, width * 0.3], totals=totals, sections=sections, indent=indent,
+                        grand=[len(rows) - 1]), notes)
+
     # Largest unexpected items
     for title, items in (("Largest unexpected expenses", review.largest_expenses),
                          ("Largest unexpected income", review.largest_income)):

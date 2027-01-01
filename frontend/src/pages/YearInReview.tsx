@@ -5,15 +5,15 @@ import { notifications } from '@mantine/notifications';
 import { IconDownload } from '@tabler/icons-react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import dayjs from 'dayjs';
-import { useRef, useState, type ReactNode } from 'react';
+import { Fragment, useRef, useState, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 
 import { api } from '../api';
 import { AccountBalances } from '../components/AccountBalances';
 import { AutosaveNotes, NotesCard } from '../components/Notes';
 import { Delta, EmptyState, PageHeader, SectionCard, StatCard, useYearParam, YearSelect } from '../components/common';
-import { dateLabel, money, moneyCompact, monthLabel, monthShort, percent, SERIES_ORDER, signedMoney, signedPercent } from '../format';
-import type { YearNetWorth, YearReview, YearReviewItem } from '../types';
+import { dateLabel, money, moneyCompact, monthLabel, monthShort, percent, SERIES_ORDER, signedMoney, signedPercent, subtypeLabel } from '../format';
+import type { YearEndBalances, YearNetWorth, YearReview, YearReviewItem } from '../types';
 
 const cents = (n: number) => Math.round(n * 100) / 100;
 /** Change as a share of the start. Null from zero or less, where a percentage means nothing. */
@@ -181,6 +181,13 @@ function Review({ review: r, notes }: { review: YearReview; notes: ReactNode }) 
             </SectionCard>
           </Grid.Col>
         )}
+        {r.year_end && (
+          <Grid.Col span={12}>
+            <SectionCard title={`Account balances as of ${dateLabel(r.year_end.as_of)}`}>
+              <YearEnd end={r.year_end} />
+            </SectionCard>
+          </Grid.Col>
+        )}
         <Grid.Col span={12}>
           <SectionCard title="Largest unexpected items">
             <SimpleGrid cols={{ base: 1, md: 2 }} spacing="xl">
@@ -307,6 +314,87 @@ function NetWorth({ nw }: { nw: YearNetWorth }) {
       {nw.missing_accounts.length > 0 && (
         <Note>
           {monthLabel(nw.latest_month)} still needs balances for {nw.missing_accounts.join(', ')}. Enter them on the{' '}
+          <Anchor component={Link} to="/balance-sheet" inherit className="hit-44">
+            Balance Sheet
+          </Anchor>
+          .
+        </Note>
+      )}
+    </>
+  );
+}
+
+/** Every account's balance, grouped like the Balance Sheet: assets beside liabilities. */
+function YearEnd({ end }: { end: YearEndBalances }) {
+  const assets = end.groups.filter((g) => g.name !== 'Liabilities');
+  const liabilities = end.groups.filter((g) => g.name === 'Liabilities');
+  const table = (groups: YearEndBalances['groups'], total?: number) => (
+    <Table verticalSpacing={6}>
+      {groups.map((g) => (
+        <Fragment key={g.name}>
+          <Table.Thead>
+            <Table.Tr>
+              <Table.Th>{g.name}</Table.Th>
+              <Table.Th ta="right" className="num">
+                <Text span size="sm" fw={600} c="var(--mantine-color-text)" style={{ letterSpacing: 0 }}>
+                  {money(g.total)}
+                </Text>
+              </Table.Th>
+            </Table.Tr>
+          </Table.Thead>
+          <Table.Tbody>
+            {g.accounts.map((a) => (
+              <Table.Tr key={a.id}>
+                <Table.Td>
+                  <Text size="sm">{a.name}</Text>
+                  <Text size="xs" c="dimmed">
+                    {subtypeLabel(a.subtype)}
+                  </Text>
+                </Table.Td>
+                <Table.Td ta="right" className="num" fw={500} style={{ whiteSpace: 'nowrap' }}>
+                  {a.balance == null ? (
+                    <Text span size="sm" c="dimmed">
+                      Not entered
+                    </Text>
+                  ) : (
+                    money(a.balance)
+                  )}
+                </Table.Td>
+              </Table.Tr>
+            ))}
+          </Table.Tbody>
+        </Fragment>
+      ))}
+      {total != null && (
+        <Table.Tfoot>
+          <Table.Tr>
+            <Table.Th>Total assets</Table.Th>
+            <Table.Th ta="right" className="num">
+              {money(total)}
+            </Table.Th>
+          </Table.Tr>
+        </Table.Tfoot>
+      )}
+    </Table>
+  );
+  return (
+    <>
+      <SimpleGrid cols={{ base: 1, md: liabilities.length && assets.length ? 2 : 1 }} spacing="xl">
+        {/* In boxes, or the shorter table's rows would stretch to the taller one's height. */}
+        {assets.length > 0 && <div>{table(assets, end.assets)}</div>}
+        {liabilities.length > 0 && <div>{table(liabilities)}</div>}
+      </SimpleGrid>
+      <Group justify="space-between" mt="md">
+        <Text className="headline" fw={700}>
+          Net worth
+        </Text>
+        <Text className="headline num" fw={700}>
+          {money(end.net_worth)}
+        </Text>
+      </Group>
+      {end.groups.some((g) => g.accounts.some((a) => a.balance == null)) && (
+        <Note>
+          Accounts not entered for {monthLabel(end.month)} aren't part of the totals. Enter them on the{' '}
           <Anchor component={Link} to="/balance-sheet" inherit className="hit-44">
             Balance Sheet
           </Anchor>

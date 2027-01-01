@@ -2,7 +2,7 @@
 and what its investments paid. Everything comes from what's already recorded; nothing is stored here."""
 
 from collections import defaultdict
-from datetime import date
+from datetime import date, timedelta
 from decimal import Decimal
 from urllib.parse import quote
 
@@ -22,11 +22,14 @@ from app.models import (
     Transaction,
     YearNote,
 )
-from app.months import add_months, format_month
+from app.months import add_months, format_month, parse_month
 from app.routers.transactions import STATEMENT, month_sources, monthly_totals
 from app.schemas import (
     YearAccount,
     YearAccountPoint,
+    YearEndAccount,
+    YearEndBalances,
+    YearEndGroup,
     YearNetWorth,
     YearNetWorthGroup,
     YearNotesIn,
@@ -199,6 +202,41 @@ def _net_worth(
     )
 
 
+def _year_end(
+    accounts: dict[int, Account], by_month: dict[date, dict[int, Decimal]], year: int, net_worth: YearNetWorth | None,
+    today: date,
+) -> YearEndBalances | None:
+    """Every account's balance at the end of December. Until December has any balances, it's the month the net
+    worth section ends with, which is the last one filled in."""
+    in_year = [m for m in by_month if m.year == year]
+    if not in_year:
+        return None
+    month = date(year, 12, 1)
+    if month not in by_month:
+        month = parse_month(net_worth.end_month) if net_worth else max(in_year)
+    balances = by_month[month]
+    # An account that had a balance earlier is listed even without one here, so it isn't silently left out.
+    missing = {i for m, b in by_month.items() if m < month for i in b if i not in balances and not accounts[i].is_archived}
+    groups = []
+    for name in GROUP_ORDER:
+        ids = [i for i in (*balances, *missing) if _group(accounts[i]) == name]
+        if ids:
+            ids.sort(key=lambda i: (i in missing, -balances.get(i, ZERO), accounts[i].name))
+            groups.append(YearEndGroup(
+                name=name, total=sum((balances.get(i, ZERO) for i in ids), ZERO),
+                accounts=[
+                    YearEndAccount(id=i, name=accounts[i].name, subtype=accounts[i].subtype, balance=balances.get(i))
+                    for i in ids
+                ],
+            ))
+    liabilities = sum((g.total for g in groups if g.name == "Liabilities"), ZERO)
+    assets = sum((g.total for g in groups), ZERO) - liabilities
+    return YearEndBalances(
+        month=format_month(month), as_of=min(add_months(month, 1) - timedelta(days=1), today), groups=groups,
+        assets=assets, net_worth=assets - liabilities,
+    )
+
+
 def _investments(ctx: HouseholdCtx, start: date, end: date) -> list[YearReviewTicker]:
     """Dividends paid and gains on sales from start through end, per ticker."""
     lines: dict[tuple, YearReviewTicker] = {}
@@ -253,6 +291,7 @@ def build(ctx: HouseholdCtx, year: int) -> YearReview:
     before = _months(ctx, year - 1) if complete and all(m.recorded for m in months) else []
     note = ctx.db.get(YearNote, (ctx.household_id, year))
     accounts, balances = _balances(ctx, year)
+    net_worth = _net_worth(accounts, balances, year)
     unexpected = _largest_unexpected(ctx, year)
     investments = _investments(ctx, start, min(today, year_end))
     first_entry = ctx.db.scalar(
@@ -268,8 +307,9 @@ def build(ctx: HouseholdCtx, year: int) -> YearReview:
         previous=_totals(before) if before and all(m.recorded for m in before) else None,
         months=months,
         notes=note.notes if note else None,
-        net_worth=_net_worth(accounts, balances, year),
+        net_worth=net_worth,
         accounts=_account_lines(accounts, balances, year),
+        year_end=_year_end(accounts, balances, year, net_worth, today),
         dividends=sum((t.dividends for t in investments), ZERO),
         realized_gain=sum(gains, ZERO) if gains else None,
         investments=investments,

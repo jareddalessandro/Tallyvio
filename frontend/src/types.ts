@@ -268,6 +268,17 @@ export interface YearAccount {
   points: { month: string; balance: number | null }[];
 }
 
+/** Every account's balance at the end of December, or of the latest month to go by until it has any. */
+export interface YearEndBalances {
+  month: string;
+  /** The month's last day, or today while it's still running. */
+  as_of: string;
+  /** Balances are null when none was entered for the month; those accounts aren't in the totals. */
+  groups: { name: string; total: number; accounts: { id: number; name: string; subtype: string; balance: number | null }[] }[];
+  assets: number;
+  net_worth: number;
+}
+
 export interface YearReviewItem {
   id: number;
   date: string;
@@ -289,6 +300,7 @@ export interface YearReview {
   net_worth: YearNetWorth | null;
   /** Accounts with a balance in the year, largest first. */
   accounts: YearAccount[];
+  year_end: YearEndBalances | null;
   dividends: number;
   realized_gain: number | null;
   investments: {
